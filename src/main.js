@@ -9,6 +9,18 @@
 import * as THREE from 'three';
 import './styles.css';
 import { PALETTE, TOY, BRAND } from './art/palette.js';
+import { registerServiceWorker } from './pwa/register.js';
+import { maybeShowInstallGuide } from './pwa/install-guide.js';
+import { handleNukeQueryParam } from './pwa/nuke.js';
+
+// /?sw=off clears every worker and cache, then reloads. Checked before
+// anything else so a bad build can still be escaped. Note this only helps in
+// Safari — an installed home-screen app has its own storage container and no
+// address bar, which is why the parent menu carries the same action.
+if (handleNukeQueryParam()) {
+  // nuke() navigates; stop this module from booting a renderer first.
+  throw new Error('resetting');
+}
 
 // --- Global input suppression -------------------------------------------
 // Installed once, before anything else can receive a pointer event.
@@ -150,5 +162,12 @@ renderer.setAnimationLoop((now) => {
   if (!booted) {
     booted = true;
     dismissBoot();
+    // Shown only in browser mode. A child launching from the home-screen icon
+    // is always standalone, so this is unreachable from their path.
+    maybeShowInstallGuide();
   }
 });
+
+// PROD-gated inside. A dev build must never install a worker on the family
+// iPad — there would be no address bar to escape it from.
+registerServiceWorker();

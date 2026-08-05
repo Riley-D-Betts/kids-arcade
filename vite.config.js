@@ -1,6 +1,14 @@
 import { defineConfig } from 'vitest/config';
+import { icons, iconsDev } from './tools/vite-plugin-icons.mjs';
+import { manifest, manifestDev } from './tools/vite-plugin-manifest.mjs';
+import { serviceWorker } from './tools/vite-plugin-sw.mjs';
 
 export default defineConfig({
+  // The *Dev variants are apply:'serve' and render the same artwork on demand;
+  // the others are apply:'build'. serviceWorker is enforce:'post' so it
+  // enumerates a bundle that already contains the icons, splash and manifest.
+  plugins: [icons(), iconsDev(), manifest(), manifestDev(), serviceWorker()],
+
   // Hosted at the root of its own hostname. Subpaths are not supported —
   // the service worker scope and the manifest start_url both assume '/'.
   base: '/',
