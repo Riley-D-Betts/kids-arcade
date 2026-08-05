@@ -11,6 +11,7 @@
 import './styles.css';
 import { createApp } from './engine/app.js';
 import { DUMMIES } from './engine/dummy-scenes.js';
+import { artBench } from './engine/art-bench.js';
 import { createHomeButton, createGateRing, createRotateHint } from './shell/chrome.js';
 import { createParentMenu, loadPrefs } from './shell/parent-menu.js';
 import { registerServiceWorker } from './pwa/register.js';
@@ -93,14 +94,19 @@ window.addEventListener('orientationchange', () => rotateHint.update());
 
 // The dummy scenes carry their own camera; the real camera rig arrives in
 // phase 5.
+const SCENES = [...DUMMIES, artBench];
+
 function mountDummy(index) {
-  const instance = app.mount(DUMMIES[index % DUMMIES.length]);
+  const instance = app.mount(SCENES[index % SCENES.length]);
   if (instance?.camera) app.setCamera(instance.camera);
   home.show();
   return instance;
 }
 
-mountDummy(0);
+// ?scene=art mounts the art bench directly, so phase 5 can be eyeballed on the
+// tablet without cycling through the dummies.
+const wanted = new URLSearchParams(location.search).get('scene');
+mountDummy(wanted === 'art' ? SCENES.indexOf(artBench) : 0);
 app.start();
 
 // Dismiss the boot screen once a frame has actually rendered, not on a timer.
@@ -121,6 +127,11 @@ registerServiceWorker();
 window.__arcade = {
   app,
   mountDummy,
+  SCENES,
+  mountArtBench: () => {
+    const i = SCENES.indexOf(artBench);
+    return mountDummy(i);
+  },
   stats: () => app.stats(),
   goHome: () => {
     app.goHome();
