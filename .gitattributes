@@ -1,0 +1,4 @@
+# CRLF must never reach the Linux build stage. A .sh or .mjs with CRLF line
+# endings fails in Alpine with an opaque "not found" error.
+* text=auto eol=lf
+*.png binary

@@ -1,0 +1,119 @@
+/* Every rule in this file is load-bearing on iOS Safari. Removing one does not
+   degrade the experience gracefully — it produces a specific, reproducible way
+   for a small child to break out of the app or get stuck. Comments say which. */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  /* position:fixed + overflow:hidden is what stops iOS rubber-band overscroll.
+     `overscroll-behavior` alone is not enough on Safari. */
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #8fd8ff; /* PALETTE.sky — see src/art/palette.js */
+  /* Kills pinch-zoom and double-tap-zoom. This is why there is no
+     timestamp-based double-tap suppressor in main.js: a global one would break
+     multi-finger play, which is the defining interaction of this arcade. */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  /* Stops the long-press callout menu. A toddler resting a finger on the glass
+     will otherwise summon "Copy / Look Up" over the game. */
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+#gl {
+  display: block;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* The UI layer is full-bleed but transparent to pointers, so the canvas
+   receives everything by default. Only explicit controls opt back in. */
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+#ui button {
+  pointer-events: auto;
+}
+
+/* In standalone mode the canvas runs under the status bar (we use
+   `black-translucent`), so white system glyphs need something to sit on. */
+#scrim {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  background: linear-gradient(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0));
+}
+
+/* Home button is TOP-RIGHT.
+   Not bottom-left: that is the palm rest and Silly Drive's steering surface.
+   Not the bottom edge: that is the home-indicator swipe out of the app.
+   Not top-left: that is the status-bar clock and iPadOS window controls. */
+#home {
+  position: absolute;
+  top: 28px;
+  right: 16px;
+  width: 88px;
+  height: 88px;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+/* --- Boot screen -------------------------------------------------------- */
+/* Inlined into index.html as well, so the first paint is brand-coloured even
+   before this stylesheet loads. Removed by main.js once the app has a frame. */
+
+#boot {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #8fd8ff;
+  transition: opacity 260ms ease-out;
+  z-index: 10;
+}
+
+#boot.gone {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#boot .plate {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  background: #ffd400;
+  animation: bootBounce 900ms ease-in-out infinite;
+}
+
+@keyframes bootBounce {
+  0%,
+  100% {
+    transform: translateY(-10px) scale(1, 1);
+  }
+  50% {
+    transform: translateY(10px) scale(1.06, 0.94);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #boot .plate {
+    animation: none;
+  }
+}

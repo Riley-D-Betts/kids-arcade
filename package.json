@@ -1,0 +1,24 @@
+{
+  "name": "arcade",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A procedural Three.js arcade for ages 2-5. Offline PWA, iPad-first.",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "node tools/clean.mjs && vite build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run test && npm run build",
+    "preview": "vite preview",
+    "docker:build": "docker build -t arcade:local .",
+    "docker:run": "docker run --rm -p 8080:8080 --name arcade-local arcade:local"
+  },
+  "dependencies": {
+    "three": "0.185.1"
+  },
+  "devDependencies": {
+    "vite": "^8.2.0",
+    "vitest": "^4.1.10"
+  }
+}

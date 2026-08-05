@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.gitignore
+docs
+tests
+playwright-report
+test-results
+.env
+*.md

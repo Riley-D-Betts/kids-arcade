@@ -1,0 +1,569 @@
+[
+  {
+    "severity": "blocker",
+    "area": "cross-cutting",
+    "problem": "The three documents specify three mutually incompatible game contracts. A: `export default {id, accent, icon, camera, input, difficulty, create(ctx)}` returning `{update,resize,pause,resume,dispose}`. B: `{id, icon, init(ctx), update(dt,t), teardown()}` split index/art/logic. C: `{mount(ctx), unmount()}`. The `ctx` objects differ (A: `layout/particles/res/quality`, integer `diff.level`; B: `view/fx/cam`, float `diff.level` 0..1), the difficulty algorithms differ (A: rolling-window hysteresis on integer rungs; B: +0.12/-0.18 continuous), the palettes differ (A `red:0xFF4D4D`, B `#FF4757`), the material policy differs (A bans MeshStandardMaterial and mandates shared immutable cached Lambert/Phong; B mandates MeshToonMaterial for hero objects and per-game Points with a custom shader chunk), the particle systems differ (A: one shell-owned InstancedMesh pool; B: eight per-game Points systems), and the module strategy is directly opposed (A: 'All imports are static — one bundle, no code splitting'; C: eight dynamic-import chunks, with a whole section arguing why).",
+    "why": "Whichever document the implementer follows first, the other seven games are written against an API that does not exist. Worse for iOS specifically: B's games never touch A's `ctx.res` ledger or the shared-material program cache, so every launch allocates fresh geometries, materials and shader programs that nothing disposes — which is exactly the retained-GPU-object growth that gets the WebContent process jetsammed on a 2–4 GB iPad after five or six game switches.",
+    "fix": "Freeze one contract before any game code is written: A's metadata+factory shape, A's `ctx` including `ctx.res`, A's integer difficulty rungs, A's palette, A's shared InstancedMesh particle pool, and C's lazy per-game chunks (A's 'one bundle' argument loses — C's update-delta and module-eval-cost arguments are correct, and A's `renderer.compile` + warm frame behind the curtain still works with a dynamic import awaited before the curtain opens). Keep B's `logic.js` purity rule and rewrite B's eight specs as content against A's engine. Add CI checks: no `src/games/*/logic.js` imports `three`; no game file constructs `THREE.Points`, `MeshStandardMaterial`, or `MeshPhysicalMaterial`."
+  },
+  {
+    "severity": "blocker",
+    "area": "engine",
+    "problem": "`webglcontextrestored` is the only recovery path from context loss, and on iPadOS it very often never fires. When WebKit reclaims GPU memory — backgrounding, screen lock, another app's memory pressure, or plain jetsam — the context is lost and in a large fraction of cases the page is left on a permanently dead canvas. The design has no timeout: `showBootOverlay()` is called on loss and only `hideBootOverlay()` on restore.",
+    "why": "The child is left staring at a frozen sky-blue screen with a bouncing dot, forever. A 2-year-old cannot force-quit an app, and under Guided Access (which the design requires) they cannot even reach the app switcher. This will happen in the first week on any iPad the parent locks while the app is open.",
+    "fix": "On `webglcontextlost`, start a 3 s timer; if `webglcontextrestored` has not fired and `document.visibilityState === 'visible'`, call `location.reload()`. Everything is precached, so reload is sub-second and lands on the home screen, and the session reset is exactly the difficulty behaviour the brief wants. Additionally, on the first frame after `visibilitychange → visible`, check `renderer.getContext().isContextLost()` and reload if true. Keep the restore path as the fast case; treat reload as the guaranteed one."
+  },
+  {
+    "severity": "blocker",
+    "area": "engine",
+    "problem": "The AudioContext recovery is `if (ac.state !== 'running') ac.resume()` on every pointerdown. On iOS the context enters WebKit's non-standard `'interrupted'` state on screen lock, Siri, a call on the paired iPhone, or an audio route change (AirPods connecting). After several of these, `resume()` resolves and `state` reports `'running'` while the graph produces no audio at all — `currentTime` stops advancing or the output is orphaned. A hardware sample-rate change on Bluetooth connect produces the same silent-but-'running' context. Nothing in the design detects this, and the unlock listener is bound only to `pointerdown`.",
+    "why": "After the first time the parent locks the iPad mid-session, the arcade is silent for the rest of the session. Every reward in this product — the pop, the chime, the animal voices, the arpeggio — is audio. A silent arcade is a broken arcade for a 2-year-old, and the failure is completely invisible on the Windows dev machine.",
+    "fix": "Add a liveness watchdog to `engine/audio.js`: on each unlock tap, record `ac.currentTime`, call `resume()`, then check ~250 ms later; if `state !== 'running'` OR `currentTime` has not advanced, `await ac.close()`, construct a fresh AudioContext, rebuild the master chain, regenerate the shared noise `AudioBuffer`, and re-issue any tagged continuous loops (Silly Drive engine, Fish Catch swish). Always `close()` the old context first — iOS leaks AudioContexts and caps how many a page may hold. Bind the unlock/resume handler to `pointerdown` AND `touchend` (WebKit's user-activation for audio is most reliable on touchend), keep both installed forever, and treat `'interrupted'` and `'suspended'` identically in the `statechange` handler."
+  },
+  {
+    "severity": "blocker",
+    "area": "delivery",
+    "problem": "The offline design assumes the Safari visit's service worker and Cache Storage carry into the installed home-screen app. On iOS a home-screen web app runs in its own storage container, so the SW registered and precached during the Safari visit does not populate the app's cache — the first launch from the icon is a cold network launch of index.html, sw.js and every chunk. Compounding this, the documented escape hatch for a pinned build (`?sw=off`) is unreachable from standalone mode: there is no address bar, and typing it in Safari would target Safari's registration, not the app's.",
+    "why": "'Add to Home Screen, hand the iPad to the kid in the car' is a white screen — the core product promise fails on exactly the first real use. And when the app does get stuck on a stale build (the failure mode section 4 is entirely built around), the parent's only documented fix does nothing.",
+    "fix": "(a) README: after adding to the home screen, launch it from the icon once on wifi and wait for the boot indicator to complete before relying on offline. (b) Report install progress: in the SW `install` handler, iterate `cache.put` per URL and `postMessage` a count, deleting the whole cache on any rejection so all-or-nothing semantics are preserved; `main.js` renders a procedural progress ring (no text) instead of a static bouncing dot. (c) Move nuke-and-reload (unregister all registrations, delete all caches, `location.reload()`) into the parent panel — that is the only place a standalone user can reach it. Keep `?sw=off` as the Safari-side duplicate."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "Nothing requests a screen wake lock. iPad Auto-Lock defaults to 2 minutes of no touch, and Firework Sandbox explicitly runs an idle auto-launch show every 2.5–4 s with no input required; Memory Match's start peek, Counting Zoo's count-along parade and Silly Drive's zero-input self-driving mode are all deliberately watch-only.",
+    "why": "The iPad sleeps in the middle of the game designed for the youngest child to watch. Waking it then triggers both of the failures above at once — a lost WebGL context and an interrupted AudioContext — so the child comes back to a black or silent app.",
+    "fix": "Request `navigator.wakeLock.request('screen')` on the first pointerdown (iPadOS 16.4+), wrapped in try/catch, and re-request on `visibilitychange → visible` because iOS releases the lock on hide. For iPadOS 15.x there is no web API, so the README's lockdown section must also instruct: Settings → Display & Brightness → Auto-Lock → Never (and note it should be set back afterwards)."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "The parent gate is a two-finger long-press on `#parentHot`, an invisible fixed `<div>` covering the top 80 px. For that div to receive pointers it must be `pointer-events:auto`, which means it swallows every touch in the top 80 CSS px of the screen. That strip is where balloons escape in Balloon Pop, where Firework Sandbox's 'tap anywhere on the sky' most wants taps, and where Counting Zoo animals enter. It also sits under the iPadOS status bar and inside the Notification Centre pull-down band, so a two-finger hold that drifts downward opens Notification Centre instead.",
+    "why": "A permanently dead 80 px band across the top of every game, in the two games whose entire premise is 'tap anywhere and something happens'. The child taps the top of the sky, nothing happens, repeatedly — the exact 'the machine ignores me' failure the design elsewhere works hard to avoid.",
+    "fix": "Delete `#parentHot`. Detect the gesture inside `engine/input.js` from the canvas pointer stream it already owns: exactly two active pointers, both held ≥ 1.8 s, both having moved < 20 px, and both inside the middle 60 % of the screen (clear of every iPadOS edge-gesture band). Suppress `press`/`tap` for those two pointer ids once the hold passes ~500 ms so the gesture does not also fire gameplay."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "The single drag lock is released only on `pointerup` or `pointercancel`. When iOS backgrounds the app, locks the screen, or a system gesture claims the touch, WebKit does not reliably deliver either event for a captured pointer. `visibilitychange → hidden` stops the loop and suspends audio but never touches input state, and the input scope is only disposed at a game switch.",
+    "why": "Fish Catch's net and Shape Sorter's dragged shape stay welded to a finger that is no longer on the glass, and because only one drag may exist at a time, no further drag can ever start. The game is permanently unresponsive to its primary verb until the child finds the home button.",
+    "fix": "On `visibilitychange → hidden`, `pagehide`, and `blur`, synthesize `dragend` for the active drag, call `releasePointerCapture` for every tracked pointer id, clear the pointer map, drag lock and rate-limit token bucket. Do the same when the rotate gate opens. Also add a watchdog: if the drag-owning pointer has produced no event for 1.5 s, release it."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "Firework Sandbox is built on `THREE.Points` — bursts, the 400-point star field, and the reflection pond — with per-particle size. In WebGL a point sprite is culled the instant its *centre* leaves the viewport, and `ALIASED_POINT_SIZE_RANGE` on Apple GPUs is small (commonly capped well below what a close, large spark needs). Additive Points plus four large smoke sprites per burst plus a second full reflection pass is also the heaviest-overdraw scene in the arcade, on a 2732×2048 DPR-2 backbuffer.",
+    "why": "A burst near the top or the sides of the screen loses its outer particles abruptly as they cross the edge, and large sparks stop growing at the size cap. This is the game the design nominates as the first icon and the 2-year-old's guaranteed win, and it looks broken precisely where a child aims most — the edges. It is also the design's own flagged frame-rate risk.",
+    "fix": "Build fireworks on Engine A's shared InstancedMesh `spark` pool: instanced quads/spheres are not centre-clipped, have no size cap, and reuse the already-precompiled program. Delete the per-game Points systems and the custom twinkle shader (drive twinkle from a per-instance phase in the existing update loop). Gate the pond reflection on `ctx.quality.decor` so it is off at LOW, and cap concurrent shells from the shared 400-instance budget rather than a separate per-game budget."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "`tap` qualifies as < 400 ms and < 12 CSS px of total movement, and the drag lock is claimed at 10 CSS px. A toddler's contact patch is 20–25 mm across and its reported centroid wanders 15–30 CSS px during what the child experiences as a stationary press; iOS reports that jitter faithfully. Design B additionally routes Balloon Pop through `onTap` (pointerup), contradicting Design A's `press`.",
+    "why": "In Shape Sorter and Fish Catch — the two games that use `tap` — most intended taps will either exceed the 12 px budget and be dropped, or cross the 10 px threshold first and be reclassified as a drag. In Balloon Pop under B's spec the balloon does not pop until the finger lifts, and does not pop at all if the finger slid. This is the most likely 'the game ignores me' failure in the product and it is invisible on a trackpad or with synthetic Playwright touches.",
+    "fix": "Tap = < 800 ms and < 28 CSS px. Drag threshold = 22 CSS px. Balloon Pop, Fireworks, Counting Zoo, Memory Match and Color Mixer fire on `pointerdown` (`press`), as Design A specifies — B's `onTap` for Balloon Pop is wrong and should be struck. Treat all four numbers as tunable constants in one file and verify them on-device with the actual child before tightening any of them."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "`layout.sync()` calls `readSafeInsets()` only inside the `if (cw !== w || ch !== h || d !== dpr)` branch. On iPadOS the `env(safe-area-inset-*)` values change without any canvas size change: at the first paint after entering standalone, when the home indicator appears/hides, when Guided Access starts or stops, and when a windowed web app is moved or resized under Stage Manager / iPadOS 26 windowing.",
+    "why": "The insets read as 0 at boot and are never corrected, so the 88×88 home button is laid out flush against the physical bottom-left edge — inside the home-indicator swipe band. A child pressing it and dragging slightly upward invokes the dock or the app switcher, which is exactly the 'child leaves the app' failure the brief forbids. Separately, gameplay laid out from `worldSafeRectAt` silently uses stale insets.",
+    "fix": "Read the four computed paddings every frame (one `getComputedStyle` on a five-node DOM) or on a 250 ms interval, include them in the change comparison, and emit `onChange` when they move. Independently, move the home button out of the bottom edge band entirely: left edge, vertically centred, or bottom-left with its lower edge at least 24 CSS px above `safe-area-inset-bottom`. Keep it out of the top-left too — that is where iPadOS 26 puts window controls on a windowed web app."
+  },
+  {
+    "severity": "major",
+    "area": "delivery",
+    "problem": "`register.js` attaches an unconditional `controllerchange` listener that calls `location.reload()`. `self.clients.claim()` in the SW's `activate` handler fires `controllerchange` on the very first load, when there was no previous controller.",
+    "why": "Every brand-new install reloads itself mid-boot — after the WebGL context has been created, after the AudioContext was constructed inside the first unlock gesture, and after that gesture has been consumed. On iOS that means a discarded WebGL context, a visible flash, and a real chance of landing with a suspended audio graph on the child's first ever impression of the app.",
+    "fix": "Capture `const hadController = !!navigator.serviceWorker.controller` at registration time and reload only when it was true. Gate the reload further on the app being on the home menu with no game mounted, which the design already requires for the `SKIP_WAITING` path, and keep the `reloading` re-entrancy guard."
+  },
+  {
+    "severity": "major",
+    "area": "delivery",
+    "problem": "Design C installs a global double-tap suppressor: `addEventListener('touchend', e => { if (now - lastTap < 350) e.preventDefault(); })`. It uses one global timestamp shared across all fingers, so with two hands on the glass most `touchend`s fall within 350 ms of the previous one and get `preventDefault()`ed — suppressing the compatibility click and risking interference with pointer-event delivery for that touch. It is also redundant: `touch-action:none` on `html`/`body`/`#gl` already removes double-tap zoom on iOS 13+, which is what Design A relies on, so the two documents install contradictory suppression stacks into the same `index.html`.",
+    "why": "It attacks the arcade's defining interaction — a toddler mashing multiple fingers on balloons and fireworks — and the design elsewhere promises four simultaneous fingers pop four balloons.",
+    "fix": "Delete the `touchend` handler. Ship Design A's stack only: `touch-action:none` on `html`, `body` and `#gl`; `gesturestart`/`gesturechange`/`gestureend` preventDefault with `{passive:false}`; multi-touch `touchmove` preventDefault with `{passive:false}`; `contextmenu` and `selectstart` preventDefault; `-webkit-touch-callout:none`; `-webkit-user-select:none`; `overscroll-behavior:none` plus `position:fixed; inset:0`."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "The quality governor counts frames with `dt > 20 ms` as slow. On a ProMotion iPad Pro or M-series iPad Air, WebKit drives `requestAnimationFrame` at up to 120 Hz, so the nominal frame is 8.3 ms and even a halved frame rate (16.6 ms) never trips the threshold. Nothing resets the 90-frame ring buffer on `visibilitychange`, so the multi-second first frame back from background is fed straight into `slowFrac`.",
+    "why": "On the most likely modern target device the entire adaptive quality system is inert — it will never demote no matter how badly a scene performs — while the app simultaneously renders 120 fps of trivial geometry, doubling GPU load and heat in a fanless chassis a toddler is holding against their body. On a 60 Hz iPad, a single stale post-background frame can spuriously demote and turn shadows off at the next switch.",
+    "fix": "Measure the median frame interval over the first 60 frames after each switch, call it `refreshMs`, and set the slow threshold to `1.6 × refreshMs`. If `refreshMs < 12`, cap the render rate at 60 fps by skipping alternate frames (still call `layout.sync()` and `loop` bookkeeping; skip only `renderer.render`). Clear the ring buffer on `visibilitychange → visible` and when the rotate gate closes, not just on game switch."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "`apple-mobile-web-app-status-bar-style: black-translucent` draws the iPadOS status bar — clock, wifi, battery, always in white glyphs — directly over the top ~24 pt of the canvas, which Design A fills with `#8FD8FF` sky. Design A sets `theme-color` `#8FD8FF`; Design C sets `#1B1035`, `background_color` `#1B1035` and `color-scheme: dark`, assuming a dark app.",
+    "why": "The system clock is illegible white-on-pale-blue, escaping balloons and Counting Zoo plaques pass under system text, and the two head specs will collide in the same `index.html` producing an app whose boot screen, splash, manifest and in-game sky are three different colours.",
+    "fix": "Pick one. Either keep `black-translucent` and have every scene draw a subtle dark-to-transparent scrim over the top 28 pt (one ortho-overlay quad, or a CSS gradient inside `#ui`), or drop `black-translucent` and let iOS reserve the bar. Reconcile `theme-color`, `background_color`, `color-scheme`, the boot screen and `PALETTE.sky` to a single source (`tools/brand.mjs`), and keep gameplay-critical geometry out of the top 28 pt via `worldSafeRectAt`."
+  },
+  {
+    "severity": "minor",
+    "area": "engine",
+    "problem": "The documented escape hatch for the biggest unverified performance risk is to 'recreate the context once, at boot only, before the home screen appears, with antialias:false'. Creation attributes are fixed for the life of a canvas element — `canvas.getContext()` returns the existing context and ignores new attributes. iOS additionally maintains a small pool of live WebGL contexts and drops the oldest when it is exceeded.",
+    "why": "The mitigation for the design's own flagged 'antialias at DPR 2 on the target iPad is unverified' risk does not work as written; the code will appear to succeed and silently keep MSAA on.",
+    "fix": "To change context attributes: `renderer.forceContextLoss()`, `renderer.dispose()`, remove the `<canvas>` from the DOM, insert a fresh one with the same id and CSS, construct a new `WebGLRenderer`, re-run `applyStandardRig`. Do it exactly once, before the home screen mounts, gated on a boot-time frame-time measurement, and never mid-session."
+  },
+  {
+    "severity": "minor",
+    "area": "cross-cutting",
+    "problem": "The audio budget and the sound design contradict each other. Design A caps at MAX_VOICES 12 with a 25 ms per-recipe retrigger guard; Design B's `crackle` alone layers 12 discrete noise grains per burst with up to 6 concurrent shells, plus per-fish, per-cow and per-animal voices. Separately, Silly Drive's continuous engine drone and Fish Catch's continuous net swish sit permanently above the `-12 dB` compressor threshold at ratio 6.",
+    "why": "Fireworks either silently drops most of its sound at the voice cap or blows the node budget on the A-series audio thread and produces dropouts; and in the two games with a continuous bed, every pop, chime and star pickup audibly ducks the drone, which pumps in time with the child's taps.",
+    "fix": "Count live nodes rather than `play()` calls in the limiter. Bake `crackle` into a single pre-rendered noise `AudioBuffer` whose grain pattern is in its own envelope — one source, not twelve. Route continuous loops through their own gain node connected after the compressor, or keep them pre-compressor at ≤ -20 dBFS so they never trigger gain reduction; tag them so `stopTag(gameId)` still ramps them out on teardown."
+  },
+  {
+    "severity": "minor",
+    "area": "engine",
+    "problem": "The rotate gate triggers on `layout.isPortrait` and pauses the loop with a wordless rotating-rectangle animation. On iPadOS 16+ Stage Manager and iPadOS 26 windowing, a home-screen web app gets an arbitrary, resizable window aspect including portrait, and Slide Over gives a narrow portrait pane.",
+    "why": "The child gets a picture that means 'turn me sideways', turns the iPad, and nothing changes — because the app is in a portrait *window*, not a portrait device. There is no text and no other affordance on screen, so it is an inescapable dead end for a preliterate child.",
+    "fix": "Trigger on aspect < 0.95 rather than on the orientation media query, and make the illustration a rotating tablet *and* an expanding-window glyph. Ensure every scene lays out from `worldSafeRectAt` so aspects from ~0.95 to 2.4 letterbox rather than clip, so the gate is genuinely a last resort. Note in the README that Guided Access disables multitasking and is the real fix."
+  },
+  {
+    "severity": "minor",
+    "area": "delivery",
+    "problem": "The README claims 'Guided Access also pins orientation on its own'. It does not — rotation stays live unless the parent opens Guided Access → Options and turns Motion off. The Control Centre Rotation Lock is also per-orientation: it locks whatever orientation is current at the moment it is tapped.",
+    "why": "The parent follows the README, believes orientation and the home-indicator swipe are both handled, and the child still lands on the rotate gate — or worse, the parent taps Rotation Lock while holding the iPad in portrait and locks the app into the one orientation it refuses to run in.",
+    "fix": "README lockdown steps, in order: hold the iPad in landscape → Control Centre → Rotation Lock; then Settings → Accessibility → Guided Access → on, set a passcode; then launch Arcade, triple-click, tap Options, turn Motion OFF (this is what actually disables rotation), Touch ON, Hardware Buttons off; and Settings → Display & Brightness → Auto-Lock → Never."
+  },
+  {
+    "severity": "minor",
+    "area": "delivery",
+    "problem": "The install guide 'points an animated arrow at the bottom-centre of the screen where iPad Safari's Share button lives'. On iPad, Safari has a single top toolbar and the Share button sits at the top, near the address bar — the bottom toolbar is an iPhone layout.",
+    "why": "The one screen in the entire product whose job is to teach a non-technical parent points them at empty screen, on the only device the product targets.",
+    "fix": "Point the arrow up and toward the top of the viewport, and draw the share glyph in the position iPadOS actually uses. Since the target is iPad-only, hardcode the iPad layout rather than branching."
+  },
+  {
+    "severity": "minor",
+    "area": "delivery",
+    "problem": "The `apple-touch-startup-image` table lists @2x pixel sizes but the emitted href is `/splash/1194x834.png`, which reads as CSS points. iOS silently ignores a startup image whose intrinsic pixel dimensions do not exactly match the device's, falling back to a white launch flash.",
+    "why": "Fourteen generated files, fourteen media queries and a chunk of `verify-dist` surface area that quietly does nothing — worse than not shipping it, because it looks done.",
+    "fix": "Name and generate by pixel size (`/splash/2388x1668.png`), and add a `verify-dist.mjs` assertion that each file's decoded PNG header dimensions equal the media query's `device-width × dpr` and `device-height × dpr` (swapped for landscape). Trim the matrix to the iPad models actually in the house — this is best-effort polish sitting behind an inline boot screen that already solves the problem."
+  },
+  {
+    "severity": "blocker",
+    "area": "cross-cutting",
+    "problem": "A single continuous parameter ramp is applied to all 8 games, but three of them (Memory Match, Counting Zoo, Color Mixer) have a categorical cognitive floor, not a parametric one. Design B's per-game knob tables slide grid size, count range, tolerance and choice count — none of which change the *verb* the child has to perform.",
+    "why": "Plainly: the ramp works for Balloon Pop, Fireworks, Fish Catch, Silly Drive and Shape Sorter, because there the 2-to-5 gap is speed, size and tolerance, and those are genuinely continuous. It fails for the other three. A 2-year-old cannot hold a card's location in working memory, cannot map a numeral to a quantity, and cannot reason about a target colour at ANY parameter setting. Level 0 of those games is 'an easier version of a task they cannot do' — the child just fails more slowly, and the ramp is already at its floor so it has nothing left to give. Three of eight games are dead to the youngest child.",
+    "fix": "Those three games need a distinct level-0 MODE (a different verb, same art, same code path, one boolean), not a level-0 parameter. Design B already found two of them and mis-filed them as contingency fallbacks: Memory's 1-pair 'flip a card and an animal appears' toy, and Color Mixer's free 'paint the creature'. The third is Counting Zoo's count-along (tap an animal, it hops and plays the next ascending note). Ship all three as the shipped, default-on behaviour below a ramp threshold (~level 0.3), promote into the real game only upward, and never demote a child from game back to toy mid-round. Budget this now; discovering it after the arcade is on the child's iPad costs a full rebuild/redeploy cycle."
+  },
+  {
+    "severity": "blocker",
+    "area": "cross-cutting",
+    "problem": "Neither difficulty design has a fast path DOWN. Design A demotes one rung only after >=4 outcomes at <=34% success with a 2-outcome cooldown, and decays a single rung after 5 minutes away. Design B demotes -0.18 per 2 net struggles, so top-to-floor needs ~11 demotion events (~22 struggle signals). There is no 'this child cannot do this at all' escape hatch in either.",
+    "why": "Concrete: the 5-year-old ramps Balloon Pop to the top (radius 0.45, 1.8 spawns/s, forgiveness 32px, wobble on), then hands the iPad to their 2-year-old sibling thirty seconds later. The toddler taps and nothing pops. Returning to the floor takes 20-40 consecutive failed balloons — 60 to 90 seconds of unbroken failure. Toddlers abandon a screen in about ten seconds. The single required behaviour, 'quietly adapts downward when they struggle', is exactly the path that does not work. This will happen on day one in any household with two children.",
+    "fix": "Add a rescue rule that overrides the rolling window entirely: 3 consecutive struggle signals with no intervening success snaps straight to level 0 (not one rung), silently and instantly. Add a wall-clock rule: 12 seconds in any game with no success signal drops one rung immediately, and repeats every 12s. Change the registry re-entry rule from '-1 rung after 5 minutes' to 'always re-enter one rung below where you left, and at level 0 if the last three outcomes were struggles'. Over-demoting costs nothing; under-demoting costs the child."
+  },
+  {
+    "severity": "blocker",
+    "area": "cross-cutting",
+    "problem": "The ramp climbs far too slowly, and both designs frame it as gradual progression from a fixed floor rather than as fast level-finding. Design A needs minSamples 4 + window 6 + 80% success + a 2-outcome cooldown per rung (~20-30 outcomes to cross 5 rungs). Design B needs 3 net successes per +0.12 (~25 successes to reach 1.0). Nothing persists, so this is repaid in full every single session.",
+    "why": "A Counting Zoo round is 15-20 seconds end to end (animals walk in, answer, celebration, conga out). Twenty outcomes is over five minutes of '1 or 2 animals, 2 choices' before a 5-year-old sees anything above trivial. Same for Memory (1-pair boards) and Shape Sorter (2 shapes). They will put the iPad down long before the game becomes interesting, and they will experience that every time they open the app. The 'no persistent progress' constraint is fine; the slow ramp is what makes it fatal.",
+    "fix": "Reframe: the ramp's job is to find the child's level in under a minute, not to model progression. Promotion on 3 consecutive successes, no cooldown, and allow +2 rungs on the first two promotions of a session. Target: an able 5-year-old hits their ceiling within ~8 outcomes / ~45 seconds. Aggressive up AND aggressive down is safe precisely because there are no fail states — overshooting is caught instantly by the rescue rule above, undershooting wastes the entire session."
+  },
+  {
+    "severity": "blocker",
+    "area": "engine",
+    "problem": "The drag lock ('the first pointer to exceed the 10 CSS px threshold claims the drag lock... later pointers can never start a drag, and they cannot steal it') combined with the stated decision not to implement palm rejection.",
+    "why": "2-year-olds play with the iPad flat and rest a forearm or the heel of the hand on the glass. That contact reports as one or more touch pointers that jitter several pixels continuously, so it wins the lock. In Fish Catch the net snaps to under the palm and the pointing finger does nothing, forever. In Shape Sorter no shape can be picked up at all. There is no visible cause, no sound, no hint, and no way out that a small child will discover — the game is simply dead until an adult moves their arm.",
+    "fix": "Make the lock stealable by intent rather than by arrival order: (a) the newest pointerdown always claims the drag and the previous holder is released; (b) any pointer down >1.5s that has travelled <8px total is flagged 'resting' — it loses the lock, cannot reclaim it, and stops emitting press/tap; (c) release the lock on pointercancel AND on any pointer whose position is unchanged for 2s. Ship a DEV overlay drawing every live pointer with its age and travel so this is actually testable on the device."
+  },
+  {
+    "severity": "blocker",
+    "area": "games",
+    "problem": "Silly Drive's held-side steering fallback ('held >250ms and moved <12px -> userSteer = sign(px - centerX) * 0.45') applies across the entire lower 60% of the screen, and no document states how multiple simultaneous steering touches combine.",
+    "why": "A palm, a thumb gripping the bottom-left bezel, or a finger the child simply left on the glass all satisfy 'held and stationary'. The car pins to the left shoulder, rumbling with dust particles, for the whole session, while the child's other finger drags uselessly. The one game the brief guarantees cannot be lost becomes a game the child cannot influence at all — which is worse than losing, because there is no feedback explaining it.",
+    "fix": "Exactly one pointer steers: the most recent pointerdown inside the steering surface. It re-anchors on every new pointerdown and steer eases to 0 when it lifts. The held-side fallback applies only to that pointer, only for its first ~4 seconds, and only if it landed in the outer third of the screen. Add the unit test: a synthetic stationary pointer plus a moving pointer must yield steer following the moving one."
+  },
+  {
+    "severity": "blocker",
+    "area": "games",
+    "problem": "Shape Sorter is drag-only. Fish Catch has a tap-lunge fallback, Color Mixer accepts tap-or-drag, Silly Drive has the held-side idiom — Shape Sorter, the hardest compound task in the set, has no tap path.",
+    "why": "Sustained drag-to-a-target is the gesture 2-year-olds fail at most: they lift mid-drag, re-grip, switch fingers, or drag with a knuckle. Design B's own hint escalation ends with 'the shape drifts toward its hole and will snap on any touch' — it has already conceded the point, but only after 30 seconds of failure, which is roughly three times longer than a toddler will persist.",
+    "fix": "Make two-tap placement first-class input, not a hint: tap a shape (it lifts and hovers with a wobble and a pluck), tap anywhere near a hole (it flies in and thunks). At level 0, tapping a shape at all flies it into its only hole. Keep the drag path unchanged for children who can drag. This is one state machine, not a special case, and it is the difference between the game being playable at 2 and not."
+  },
+  {
+    "severity": "blocker",
+    "area": "cross-cutting",
+    "problem": "A negative-feedback vocabulary has crept into Design B and directly contradicts Design A's rule that `nudge` is the only not-quite sound and is 'never a buzzer, never descending, never negative'. Design B specifies 'a warm two-note descending blip' (Counting Zoo), 'a warm two-note descending unh-uh' (Memory Match), a +/-10 degree 'shake head' (Shape Sorter), and in Counting Zoo the wrong plaque 'shakes, dims to 40%, and is removed from play'.",
+    "why": "A descending interval, a head-shake, and an object that dims and disappears are the three most legible 'you were wrong' signals a toddler knows — they are learned faster than any game rule. Three- and four-year-olds respond by not tapping, to avoid producing them. That is a fail state in everything but name, and it is the specific thing the brief forbids. Counting Zoo's elimination reads as punishment even though its intent is help.",
+    "fix": "One shared not-quite recipe, engine-side, enforced by the existing audio test: never descending, never dissonant, never louder than a success sound. Replace the head-shake with a soft bounce-back-and-settle. In Counting Zoo, do not dim or remove the wrong plaque — instead promote the correct one (it grows and sparkles while the others quietly shrink) and run the count-along. Correction must always be additive attention on the right answer, never subtraction from the wrong one."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "Success signals are speed-gated: Balloon Pop 'pop within 2.5s of becoming tappable', Fish Catch 'a catch within 4s of the net first closing on a fish', Silly Drive 'a star collected plus an 8-second stretch without touching the shoulder', Memory Match 'a match found within 2 flips of first sighting'.",
+    "why": "A careful 4-year-old who aims for three seconds and pops every single balloon logs ZERO successes, and logs struggles as other balloons escape while they aim. The ramp walks them downward while they are succeeding at everything, and they never see the game get interesting. It is also a hidden timer in four games, which the brief forbids outright.",
+    "fix": "Success = the child did the thing, full stop. Feed speed in as a separate, weaker promotion gate — promote only when the last N outcomes are all successes AND the median completion time is under a threshold. Slowness must never generate a struggle signal. Struggle comes only from an explicit failure event (balloon escaped, wrong hole) or a long stretch with no success at all."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "The always-visible home button is 88x88 at bottom-left, just inside the safe area, and commits on a single tap. Design C separately warns that nothing tappable may sit near the bottom strip because that is where the home-indicator swipe lives.",
+    "why": "Bottom-left on a landscape iPad lying flat is exactly where the left palm rests. Mid-game a resting hand exits to the home screen, the child's board or balloons vanish, and they have no idea why — this will be read as the game randomly breaking. A child who reaches for it and drags upward from the bottom edge instead triggers the iOS home indicator and leaves the app entirely; Guided Access is the only backstop and it is a parent step that may not have happened.",
+    "fix": "Move it to the top-left corner, keep 88x88, and change it from `press` to `tap` (pointerdown AND pointerup on the button) so a brushing palm cannot fire it. Keep single-tap with no confirmation — leaving must stay effortless. Resolve the resulting collision with the parent hot strip by moving the parent gesture off the top edge entirely (see the parent-gate finding)."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "The parent gate is specified inconsistently (Design A: two-finger 1.8s hold in a top-80px strip; Design C's README: 'hold both top corners for three seconds'), has no stated feedback, and is broken by the very iPad lockdown the docs recommend — Guided Access can disable screen regions (a parent would plausibly mask the top edge to stop notification pulls) and disables the hardware volume buttons by default.",
+    "why": "A parent holding a squirming toddler who needs to mute NOW must hit a precise strip with two fingers and hold perfectly still for 1.8 seconds while the tablet is being pulled around. Any jitter cancels it and nothing tells them why, so they conclude it doesn't work. With hardware volume disabled by Guided Access and the in-app gate unreachable or unreliable, the only route to silence is exiting Guided Access — triple-click plus passcode, one-handed, with a screaming child.",
+    "fix": "Three fingers held anywhere on screen for 1.5s, with a 40px movement tolerance and a visible ring that starts filling at 400ms so the parent gets feedback that it is registering. Region-independent, so Guided Access region masking cannot kill it; three simultaneous stationary contacts is a gesture toddlers essentially never produce. Make mute the first and largest control in the panel. Add to docs/ipad-setup.md: leave Volume Buttons ON in Guided Access options, and do not disable screen regions."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "Celebrations and round transitions lock out input for 1.5-3 seconds across four games: Memory's 2.5s start peek and '2-second synchronized dance', Counting Zoo's animal walk-in plus '1.5s conga line off to the right', Shape Sorter's board-clear fountain, plus Design A's ~700ms curtain on every switch.",
+    "why": "Two seconds of an unresponsive screen is precisely the interval where a 2-year-old escalates: tap harder, then tap everything on screen including the home button, then hand the iPad back. Counting Zoo in particular spends a large fraction of its wall-clock time in animation the child cannot touch, which is why it will feel like television rather than a game.",
+    "fix": "No celebration ever disables input. Taps during a celebration always produce something — extra confetti, an animal hop, the next note up the pentatonic ladder. Every celebration is skippable by any tap after 600ms and hard-capped at 1.2s. Counting Zoo's animals stay tappable through entry and exit, and a tap during exit starts the next round immediately."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "Balloon Pop only pops on pointerdown (Design A assigns it `press`, and there is no move-based hit test anywhere in the input layer).",
+    "why": "The single most universal toddler behaviour with a screen full of targets is to wipe a flat hand or drag a finger across them expecting everything underneath to react. Here the smear pops exactly one balloon at the landing point and then goes completely dead for the rest of the stroke. The child reads the game as broken and mashes harder — which then trips the '3 consecutive taps hit nothing' struggle rule and demotes them for behaving normally. Fireworks explicitly supports drag-streaming; the pop game should be at least as generous.",
+    "fix": "Pop on pointerdown AND on pointermove crossing any balloon's forgiveness radius, rate-limited to one pop per ~90ms per pointer. Delete the 'consecutive taps hit nothing -> struggle' rule entirely, since a smear generates empty-sky hits by design."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "Fish Catch's net 'eases to the finger over 120ms, then follows 1:1' with no offset — while Shape Sorter offsets the dragged shape +0.55 world units above the finger and correctly calls that out as mattering enormously on an iPad.",
+    "why": "On a tablet the fingertip and the hand behind it occlude a disc roughly the size of the net hoop. The child cannot see the fish they are scooping, cannot see the hoop, and cannot see whether the scoop worked. The feedback loop that teaches the game is hidden underneath their own hand, and the youngest children — who press hardest and flatten their fingers most — are occluded worst.",
+    "fix": "Offset the hoop about 1.2 hoop-radii above the touch point, with the handle pointing down toward the finger (which reads correctly as holding a net), and use the offset position in the catch test. Make 'anything the finger drags is offset above the finger' an engine-level convention in the input/picking layer rather than a per-game decision, so no future game forgets it."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "Global token bucket of 12 taps/second with 'overflow taps are dropped silently (no sound, no particles)', plus a 60ms per-pointer debounce.",
+    "why": "Two hands of an excited 4-year-old comfortably exceed 12 taps/s, and a chattering resting palm can eat the entire global budget on its own. The result is that the screen stops responding at the exact peak moment of excitement — which directly contradicts Design B's own stated rule that nothing the child does is ever ignored, and which reads to the child as the game breaking under them.",
+    "fix": "Split the budget. Visual response is never rate-limited (it is already pooled and capped, so it cannot run away). Rate-limit only audio voices and heavy particle bursts, and when a voice is dropped still show the visual. Raise the tap budget to ~25/s and make the limiter per-pointer rather than global so one chattering palm cannot starve a real finger."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "The SFX recipes place their perceived weight below the iPad's speaker response: `pop` has 'a 90 Hz sine thump', `thud` sweeps 120 -> 45 Hz, the firework mortar is 'a 55 Hz sine thump', the burst has 'a 70 Hz body thud', and Memory's elephant is a 90 Hz sawtooth.",
+    "why": "iPad speakers roll off hard below roughly 200 Hz. Everything under that is either inaudible or reproduced as cone buzz. The pop — the most important sound in the whole arcade, and the entire payoff of the flagship game — loses its body and lands as a thin tick. The fireworks' weight becomes rattle. On a device held 30cm from a toddler's face, that buzz is also the single most unpleasant artefact available, and it is what the parent will hear all afternoon.",
+    "fix": "Move all perceived weight to 150-260 Hz with a fast pitch drop, and get 'size' from envelope shape and a short filtered-noise body rather than from a low fundamental. Add a global high-pass at ~120 Hz on the master bus so nothing can waste headroom or buzz. Tune on the actual iPad speaker, on the actual device, not on monitors or headphones."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "Fireworks is the darkest and loudest game in the arcade (#0B1026 near-black sky, mortar thump, resonant 180ms burst, crackle grains, camera shake and FOV punch on big shells, no cap on simultaneous burst loudness) and Design B nominates it as the first menu icon and the landing place for the youngest child.",
+    "why": "Bangs and flashes in the dark are one of the more common genuine fears at ages 2-3. A child startled once by the very first thing they tap may refuse the entire app, not just that game — and a refusal at first contact is unrecoverable without an adult coaxing them back. Multiple concurrent bursts also stack toward near-white full-screen flashes, which is the worst possible pattern in front of a small child in a dim room.",
+    "fix": "Twilight, not night: deep blue/violet with a lit horizon, so the screen never approaches black. The first burst of a session is small and quiet; loudness and shell size scale with continued engagement, never with the first touch. Cap the summed gain of simultaneous bursts, and never let a burst exceed ~40% of the frame in near-white. No shake or FOV punch below the mid ramp. Keep the game, but make Balloon Pop the first tile — equally pure cause-and-effect, bright, and incapable of startling."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "Design A's particle system cannot render Design B's fireworks. A specifies two InstancedMesh pools (Lambert boxes and 6x4 spheres), a fixed 400-particle capacity for the entire app, no per-instance opacity, no additive blending, and a standard daylight light rig applied to every scene. B specifies additive Points with per-particle colour, 90-260 particles per burst, up to 6 concurrent shells, streaming at one rocket per 180ms, plus a mirrored reflection pass.",
+    "why": "What the child actually sees: fireworks made of dull grey lit boxes, because Lambert particles in a night scene are lit by a key light aimed at a daytime table, with no emissive path. And because a 260-particle burst from a 400 pool under a 'recycle the oldest live particle' policy cannibalises the previous burst, earlier fireworks visibly blink out of existence mid-flight while the child taps. Fireworks is the pure-delight toy for the youngest child and it is the one game this pipeline cannot draw.",
+    "fix": "Add a second particle material variant — MeshBasicMaterial with AdditiveBlending, depthWrite false, per-instance colour — selectable per burst. Let a game raise capacity for its own scene (Fireworks: ~1500 sparks; the memory cost is trivial). Cap concurrent shells at 3 and scale per-burst count to the remaining free list rather than stealing live particles. And let a game replace the standard light rig outright — a night scene must not run the daytime key light."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "Design A's rotateGate shows a full-screen overlay, pauses the loop and mutes audio whenever layout.isPortrait; Design C says design every scene so portrait is survivable and letterboxed, because layers 1 and 2 will both fail sometimes. These are incompatible and only one can ship.",
+    "why": "A 3-year-old lying on their side on a sofa with rotation lock off flips the iPad to portrait constantly. Each flip blacks out the game they were mid-way through, silences it, and presents an abstract rotating rectangle. They will not decode that as 'turn me sideways'; they will decode it as 'it broke', and the usual response is to flip it around more, which produces more of the same.",
+    "fix": "Soft gate. Keep rendering and keep the game simulating behind a translucent animated rotate hint that auto-dismisses the instant landscape returns. Never mute, never tear down, never lose state. Letterbox using worldSafeRectAt so nothing tappable is clipped in portrait. Rotation Lock in the README stays the real fix; the in-app layer must be a hint, not a punishment."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "cam.shake fires on essentially every interaction (0.02/120ms per balloon pop, every splat, every star, every shell) and cam.punch(fovDelta) is used in four games. Only Design C's boot animation honours prefers-reduced-motion.",
+    "why": "Four simultaneous pops shake four times and compound; a mashing child gets continuous camera motion. Because it is the CAMERA that moves, every other tappable object moves under their finger — measurably lowering hit rate at exactly the moment they are most excited — and the ramp then reads those misses as struggle and demotes them for having fun. FOV punches on a screen held close are also a well-known nausea trigger for small children.",
+    "fix": "Shake a world group, never the camera, so picking rays are unaffected. Sum all shake requests into one spring with a hard amplitude cap and a 250ms refractory period. Drop FOV punch entirely — scale the hero object instead. Honour prefers-reduced-motion globally: disable shake and halve all camera motion."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "Design A puts Counting Zoo, Memory Match and Color Mixer on `press`, which fires on pointerdown with zero latency and commits the action immediately.",
+    "why": "Instant response is exactly right for balloons and fireworks, where nothing is committed. It is wrong for an answer. A child who rests a finger on a numeral plaque while still looking at the animals has just answered. A child who brushes a card while reaching across the board has just flipped it. There is no way to change your mind, which is the one thing a hesitating 4-year-old most needs, and it converts ordinary hand-on-glass behaviour into wrong answers that feed the ramp.",
+    "fix": "Split feedback from commitment. On pointerdown the target presses in, lights up and plays a soft tick — instantly, so responsiveness is preserved. It commits on pointerup on the same target; sliding off cancels silently with no penalty and no struggle signal. Keep true `press` semantics only for Balloon Pop, Fireworks, Fish Catch's tap-lunge, and Color Mixer's pots."
+  },
+  {
+    "severity": "minor",
+    "area": "games",
+    "problem": "Memory Match's mismatchHideDelay bottoms out at 0.9s at the hardest level, and taps during the comparison window are queued rather than dropped.",
+    "why": "0.9s is an adult reaction-time number. A 5-year-old needs longer than that to look at two cards, name the animals and encode their positions — memory encoding at that age is slower than adult reaction time, so shortening the window makes the game harder in a way that teaches nothing. Separately, a queued tap fires after the mismatch resolves and flips a card the child chose a second ago and no longer wants, which reads as the board moving by itself.",
+    "fix": "Floor the hide delay at 1.6s at every level; get the difficulty from grid size and animal similarity, which is where it belongs. Drop queued taps entirely, keeping the wobble acknowledgement so no tap is dead. Let a tap on any third card immediately dismiss the mismatch, converting the wait into an action."
+  },
+  {
+    "severity": "minor",
+    "area": "games",
+    "problem": "Counting Zoo's easiest setting is countRange 1-2 with choiceCount 2, and Color Mixer's pot list grows to include a black pot whose splats move the mix 40% toward pure black each time.",
+    "why": "Two plaques is a coin flip for a child who cannot yet map numeral to quantity — they tap at random, are wrong half the time, and trigger the wrong-answer sequence on their very first interaction with the game. Separately, a toddler who finds the black pot will tap it repeatedly; within three splats their creature is a dark grey lump with no undo model beyond the bucket, which reads as having broken the toy.",
+    "fix": "Level 0 of Counting Zoo shows exactly ONE plaque — the correct one — so every tap is right; the real level-0 game is the count-along, which should also run once automatically at round start so the child sees the mechanic. choiceCount 2 begins at level 1. In Color Mixer, clamp the darkening term so value never drops below ~0.35 (paint gets richer, never muddy), introduce the black pot only in the top two levels, and keep the rinse bucket oversized and permanently visible at every level — it is the undo and it is the control children use most."
+  },
+  {
+    "severity": "minor",
+    "area": "engine",
+    "problem": "The home screen is eight bobbing tiles with no attract behaviour and no indication that tapping does anything; taps that land between tiles produce nothing.",
+    "why": "A 2-year-old handed a screen of pretty bobbing objects will often just watch it, or poke at the gaps. Nothing on the screen demonstrates the affordance, and there is no text (correctly) to explain it. The first thirty seconds of the app can be a child doing nothing while a parent watches and concludes it is too old for them.",
+    "fix": "After ~6 seconds of no input, run an attract loop: one tile at a time hops, scales up and plays a soft blip, cycling through all eight. Make any tap anywhere on the home screen produce a small confetti puff so a poke between tiles is never dead. Roughly 20 lines, and it is what turns the home screen from a menu into an invitation."
+  },
+  {
+    "severity": "minor",
+    "area": "delivery",
+    "problem": "The two designs specify different brand backgrounds: Design C sets background_color, theme_color, the inline boot screen and color-scheme to dark purple #1B1035, while Design A sets theme-color to #8FD8FF with a sky-blue body background and a sky-coloured boot overlay.",
+    "why": "Every cold launch — which on iOS is every launch, because standalone web apps get evicted constantly — flashes from dark purple to bright sky blue. In a dim room that is a small startle dozens of times a week, and it makes the app look like it crashed and restarted before it opened.",
+    "fix": "One brand background, and it must be the colour the arcade actually opens on. Drive the manifest background_color/theme_color, the meta theme-color, the inline boot CSS, the generated splash PNGs and the icon background from the single brand.mjs source of truth. Drop color-scheme: dark."
+  },
+  {
+    "severity": "minor",
+    "area": "delivery",
+    "problem": "The InstallGuide's 'Play in the browser instead' button dismisses for the session and runs the arcade inside a Safari tab.",
+    "why": "In a tab the child has the address bar, the tab switcher, back/forward and the share sheet all one stray tap away, and none of the standalone protections apply. A parent who taps that to 'just have a look', then gets interrupted and hands the iPad over, has handed the child an open browser — the exact outcome the child-safety rules are written to prevent.",
+    "fix": "Keep the button, because the parent genuinely needs it, but require a 1.5s hold on it so it cannot be hit casually. In browser mode, show a persistent corner badge that reopens the install guide. Never treat browser mode as the child's mode, and say so in the README."
+  },
+  {
+    "severity": "minor",
+    "area": "games",
+    "problem": "Silly Drive's duck 'waddles off the road in time and honks if you pass over it (it hops, unharmed)'.",
+    "why": "'Pass over' plus a honk is exactly the reading a 4-year-old gives it: the car went over the duck. Some children find that funny; some are upset by it, and this is the only place in the arcade where an animal and the car occupy the same space. It also undercuts the whole 'nothing can be hit' promise the game is built on.",
+    "fix": "Make the duck's escape deterministic and distance-triggered, completing well before the car arrives, so the car's bounds never overlap an animal. If the car reaches where the duck was, it is already on the verge flapping and honking. Add this to the existing propAt() invariant test: no animal is ever inside the drivable band when the car passes its z."
+  },
+  {
+    "severity": "blocker",
+    "area": "delivery",
+    "problem": "Design C's nginx.conf declares `types { application/manifest+json webmanifest; }` at server level. nginx's `types` directive REPLACES the inherited MIME map at the nearest level — it does not extend it. Every other extension (.js, .css, .png) then falls through to `default_type application/octet-stream`.",
+    "why": "Safari (and every modern browser) enforces strict MIME checking on `<script type=\"module\">` and refuses `application/octet-stream`. The app is a white screen in Docker/production only — it works perfectly in `npm run dev` and `npm run preview`, so this is discovered after deploy, on the iPad, with no debugger attached. The per-location `default_type` lines elsewhere in the same file do not help, because `default_type` only fills in when the map misses — and the map now misses everything.",
+    "fix": "Delete the server-level `types { ... }` block entirely. The `location = /app.webmanifest { default_type application/manifest+json; }` block already handles the only extension nginx's bundled mime.types might miss. If you want it globally, put it in a separate file included at `http` level, never at `server`. Add a `verify` step or a curl assertion to the deploy ritual: `curl -sI http://localhost:8080/assets/*.js | grep -i content-type` must show `text/javascript`."
+  },
+  {
+    "severity": "blocker",
+    "area": "cross-cutting",
+    "problem": "The three designs specify three mutually incompatible game-module interfaces. A: `export default { id, accent, icon, camera, input, difficulty, create(ctx) }` returning `{ update, resize, pause, resume, dispose }` with all state in a closure. B: `export default { id, icon, init(ctx), update(dt,t), teardown() }`. C: `default-export { mount(ctx), unmount() }`. Nobody owns the resolution.",
+    "why": "B's and C's shapes put `update`/`teardown` on the module object, which forces module-level mutable state — the exact thing A's design says structurally eliminates the 'stale state from the previous run' bug class. An implementer building game 1 from Design B and game 2 from Design A produces two lifecycles, and A's teardown sequence (`res.disposeAll` → `audio.stopTag` → `teardownScene`) has nothing to hook into for a B-shaped game. Six months later nobody can tell which games are leak-safe.",
+    "fix": "Adopt A's closure factory verbatim as the single contract and rewrite B's §0 and C's §0 to match. Write it once as `src/games/contract.md` (or a JSDoc typedef in `src/engine/types.js`) and make it the thing every game file's header comment points at. Delete `init`/`mount`/`teardown` from B and C."
+  },
+  {
+    "severity": "blocker",
+    "area": "cross-cutting",
+    "problem": "Three incompatible adaptive-difficulty APIs. A: integer `levels: 5`, `diff.level` is an int, rolling window with `up: 0.80` / `down: 0.34` / `minSamples` / `cooldown`, `success()`/`fail()`. B: `diff.level` is a 0..1 FLOAT, `+0.12` per 3 net successes, `−0.18` per 2 net struggles, `success(w)`/`struggle(w)`, `lerp/pick/stepInt`. C's tests assert integer semantics (`paramsFor(level)`, 'promotes exactly one level', 'clamps at [0, MAX]').",
+    "why": "All eight of B's game specs — every difficulty knob table, every success/struggle definition — are written against the float API and `diff.lerp(easy, hard)`. A's per-game knob table is written against integer level indices. They produce different curves: A's window-based hysteresis cannot express B's asymmetric 'down faster than up', and B's float cannot index A's `grid: [[2,2],[2,3],...]` tables. C's tests will fail against either B or a naive merge. This is the requirement most likely to be quietly wrong and least visible on screen.",
+    "fix": "Ship A's integer engine as the mechanism (it has the better hysteresis story) and expose B's ergonomics as derived read-only helpers: `diff.t = level/(levels-1)`, `diff.lerp(a,b)`, `diff.pick(arr)`. Port B's asymmetry by setting `down` higher than the symmetric value (e.g. `up: 0.80, down: 0.45, minSamples: 3`) rather than by changing the mechanism. Additionally, move B's rule 'changes are queued and applied at a round/spawn boundary, never mid-interaction' INTO the engine as `diff.commit()` — A's design emits `change` immediately, which will resize a balloon under a child's finger."
+  },
+  {
+    "severity": "blocker",
+    "area": "cross-cutting",
+    "problem": "A mandates all-static imports ('one bundle, no code splitting'); C mandates lazy `import()` per game with a whole three-point argument. Worse, A's home screen requires `accent`, `icon(ctx)`, `camera` and `difficulty` from every game module to render the 4x2 grid — which forces a static import of all eight modules regardless of what `main.js`'s `GAMES` map says.",
+    "why": "An implementer following C's lazy map plus A's home screen will write `import balloonPop from './games/balloonPop/index.js'` for the icon and `() => import(...)` for the game, and Rollup will hoist the entire game into the main chunk. The chunking is then a lie that nothing detects — `verify-dist` checks that every chunk is precached, not that the chunks are actually separate. You get all the complexity of lazy loading and none of the benefit, plus a dynamic-import failure mode offline.",
+    "fix": "Split the metadata from the implementation. `src/games/registry.js` exports `[{ id, accent, camera, difficulty, icon: () => Object3D, load: () => import('./balloonPop/index.js') }]`, with the eight `icon()` builders living in `src/shell/icons/<id>.js` (tiny, always in the main chunk, <250 tris each as A specifies). Then pick lazy loading and make `switchTo` `await module.load()` behind the closed curtain. Add a build assertion to `verify-dist.mjs`: each of the eight game chunks must exist as a distinct emitted file, and the entry chunk must not contain a known per-game marker string."
+  },
+  {
+    "severity": "blocker",
+    "area": "delivery",
+    "problem": "`scripts/verify-dist.mjs` walks `dist` to cross-check the precache list. On the Windows dev box, `fs.readdirSync` + `path.join` produce `assets\\main.abc123.js`. If that string reaches the emitted precache array (or if the check compares FS paths to URLs), the SW requests `/assets\\main.abc123.js`.",
+    "why": "`cache.addAll` rejects on the 404, `install` fails, the SW never activates, and the app has NO offline capability — the single core product requirement. And `verify-dist.mjs` PASSES on Windows, because `fs.existsSync('dist/assets\\\\main.js')` is true on NTFS. The failure only appears on the iPad, with wifi off, silently, as 'it worked yesterday'. C's Vite plugin is safe (Rollup bundle keys are always POSIX), but the moment anyone adds an FS walk for icons or splashes — which C's icon/splash design invites — this lands.",
+    "fix": "One rule, enforced in every Node script: any path that becomes a URL goes through `p.split(path.sep).join('/')`, and every emitted precache entry must match `/^\\/[\\w./-]+$/`. Add that regex assertion to `tools/precache.test.js` (it's already in the test list — make it explicit) AND to `verify-dist.mjs` so the build fails on Windows rather than on the tablet. Never derive a URL from `path.join`."
+  },
+  {
+    "severity": "blocker",
+    "area": "delivery",
+    "problem": "C's documented recovery for a pinned stale build is 'open https://arcade.example.com/?sw=off in Safari once, then relaunch from the home-screen icon'. C's own §4 states that each home-screen installation gets its own storage container.",
+    "why": "iOS home-screen web apps do not share service-worker registrations or Cache Storage with Safari. Visiting `?sw=off` in Safari clears Safari's copy and leaves the installed app's stale SW and stale cache completely untouched. The one documented escape hatch does not work for the only installation that matters. The parent's actual remaining option is 'delete the icon and re-add it', which is not in the troubleshooting table. In standalone mode there is no address bar, so the child/parent cannot navigate to `?sw=off` from inside the app at all.",
+    "fix": "Move the nuke into the app, behind the existing parent gate. Add a fourth icon to A's `shell/parentMenu.js` (broom/trash glyph) that runs the unregister-all + `caches.delete` loop and then `location.replace('/')`. This must be in the FIRST shipped build or it can never rescue a later one. Keep the `?sw=off` query hatch for desktop debugging, and change the README's troubleshooting row to: 'open the parent panel, tap the broom, wait for it to reload' — with 'delete the home-screen icon and re-add it' as the documented last resort."
+  },
+  {
+    "severity": "blocker",
+    "area": "engine",
+    "problem": "A places `#parentHot` (the two-finger-long-press strip) as an element inside `#ui`. `#ui` is `pointer-events:none` with `#ui button { pointer-events:auto }` — so `#parentHot` must be given `pointer-events:auto` to receive the gesture, at which point it consumes every pointerdown in the top 80 CSS px of the screen.",
+    "why": "Firework Sandbox's entire premise is 'tap anywhere on the sky' — the top of the screen is where a child aims for a high burst, and it would be dead. Balloon Pop's escape zone, Memory Match's collected-animals row (B places it 'along the top'), and Counting Zoo's plaques all live near or under that strip. Separately, a two-finger hold at the top edge of an iPad is adjacent to the Notification Center / Control Center pull-down and will sometimes summon system UI instead — directly violating 'no way for a child to reach browser UI or settings'.",
+    "fix": "Delete `#parentHot` as a DOM element. Detect the gesture in `engine/input.js` as a passive observer on the existing pointer stream: two active pointers, both within the gesture region, both under 20 px total movement, for 1800 ms. Move the region from the top strip to the BOTTOM-RIGHT 120x120 px corner (away from the top-edge system gestures and away from the bottom-left home button). Because it is an observer, taps still reach the game normally and only the gesture completion suppresses them."
+  },
+  {
+    "severity": "blocker",
+    "area": "engine",
+    "problem": "A places the home button bottom-left, 88x88 CSS px, inside the safe area. B's Silly Drive designates 'the lower 60% of the screen' as one continuous steering surface, and C's own iOS rules say 'nothing critical, tappable, or high-contrast may sit in the bottom ~24px strip' because that is where the home-indicator swipe lives.",
+    "why": "Two failures. (1) A child steering left drags their finger into the bottom-left corner, hits an 88px DOM button with `pointer-events:auto`, and is yanked out of the game mid-drive — A specifies 'single tap, no confirmation'. (2) A button pinned to the bottom edge invites fingers into the home-indicator strip, which exits the app entirely (Guided Access mitigates but is a parent setup step that will sometimes be off).",
+    "fix": "Move the home button to TOP-LEFT, offset by `env(safe-area-inset-top) + 12px`, and shrink Silly Drive's steering surface to `y > 22% of height` so it never reaches it. Add a formal seam: `ctx.layout.chromeRect` returns the CSS-px rect the shell has reserved, and `engine/input.js` never delivers a `press`/`drag` that starts inside it. That makes the collision impossible to reintroduce in game 9."
+  },
+  {
+    "severity": "major",
+    "area": "delivery",
+    "problem": "C argues for chunking primarily on redeploy delta size ('6 KB update vs 250 KB'), but C's own `install` handler does `cache.addAll(PRECACHE.map(u => new Request(u, { cache: 'reload' })))`. `cache: 'reload'` bypasses the HTTP cache and re-fetches from the network.",
+    "why": "Every SW update re-downloads the ENTIRE ~2 MB precache — all of three.js, all eight game chunks, every icon and splash — even when one balloon constant changed. The headline justification for the chunking complexity is defeated by the fetch policy in the same document. On a flaky connection this also makes `addAll` more likely to reject, and `addAll` is all-or-nothing, so the update fails and retries the whole 2 MB next launch.",
+    "fix": "Use `cache: 'reload'` ONLY for the three no-cache URLs (`/`, `/index.html`, `/app.webmanifest`). For everything under `/assets/`, `/icons/`, `/splash/` use the default cache mode — those filenames are content-hashed and served `immutable`, so unchanged files come from the HTTP disk cache with zero network. Better still, in `install`, open the previous cache and `cache.put` any URL that already exists there before fetching the remainder; then a one-line change genuinely transfers ~6 KB."
+  },
+  {
+    "severity": "major",
+    "area": "delivery",
+    "problem": "`scripts/verify-dist.mjs` rule 6: 'largest single chunk < 400 KB'. The `three` manual chunk is ~600-660 KB minified (uncompressed).",
+    "why": "`npm run build && npm run verify` fails on the very first successful build, and because `verify-dist.mjs` runs inside the Docker build stage, `docker build` fails too. The engineer's first reaction will be to raise the number arbitrarily, at which point the budget stops meaning anything.",
+    "fix": "Budget on gzipped bytes, which is what actually correlates with iPad load time: `zlib.gzipSync(buf, { level: 9 }).length`. Set the limits to 200 KB gz per chunk and 900 KB gz total. State both numbers in the README next to the current actuals so drift is visible. While you're there, write those `.gz` files to disk — nginx's `gzip_static on` is already configured but nothing produces them, so it is currently dead config."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "A's audio engine offers only one-shot `play(name, opts)` plus `stopTag`, with `MAX_VOICES = 12` and a steal-the-oldest policy. B's Silly Drive requires a continuous engine loop whose frequency and filter cutoff track `speed`, plus a tire-scrub noise layer; B's Fish Catch requires a continuous net-swish loop whose amplitude and cutoff track net velocity (B calls this 'the single continuous sound [that] does more for feel than any discrete effect in the arcade').",
+    "why": "There is no `audio.loop()` in A's API at all, so the two best juice ideas in the games design are literally unbuildable against the specified engine. And if an implementer bolts a loop onto `play()`, the steal-oldest policy kills it immediately — a sustained voice is by definition always the oldest, so the engine sound dies the moment three chimes fire, then restarts, then dies. The result is a stuttering engine note, which is worse than none.",
+    "fix": "Add a distinct class: `audio.loop(name, params) -> { set(param, value), stop() }`, held in a separate array that the voice stealer never touches, capped at 2 concurrent loops, tagged like voices so `stopTag(gameId)` ramps and disconnects them at teardown. Raise `MAX_VOICES` to 16 for one-shots. Add a unit test (against C's fake AudioContext) asserting that spawning 30 one-shots leaves an active loop connected."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "A's `diff.startTrial(timeoutMs, onTimeout)` 'registers a timer through ctx.res' — i.e. a real `setTimeout`, on wall-clock time. Several games depend on it (Shape Sorter 20 s, Fish Catch 15 s, Counting Zoo 15 s).",
+    "why": "The loop pauses on `visibilitychange`, on the rotate gate, and when the parent menu opens — but `setTimeout` keeps counting. A child who is picked up for lunch, or whose iPad locks, returns to a game that has silently recorded `fail()` several times and demoted the difficulty. That is a punishing timer wearing a disguise, and it violates the 'no punishing timers' rule in a way that is completely invisible on screen. It also makes the ramp untunable, because the fail signal is contaminated by real-world interruptions.",
+    "fix": "Drive all gameplay timers from accumulated `dt` in the app loop, never from `setTimeout`. `startTrial` returns a handle that the loop ticks; `res` owns cancellation. Keep `setTimeout` only for audio voice retirement (which is correctly wall-clock). Add a unit test: advance a trial by 19 s of simulated dt, pause for 10 minutes of wall time with zero dt, resume, assert `onTimeout` has not fired."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "A's frame loop does exactly one `renderer.render(scene, camera)`. B's Silly Drive requires 'a big cartoon steering wheel in an orthographic HUD overlay' and a star jar HUD; B's Firework Sandbox requires the particle buffer 'drawn a second time through a matrix with scale.y = -1' for the pond reflection; B's Color Mixer wants a framed ghost object. All need a second render pass with `autoClear` off and a `clearDepth`.",
+    "why": "There is no seam for this, so an implementer will reach through `ctx.renderer` (A's declared 'escape hatch') and call `renderer.render()` themselves inside `update()` — which A explicitly warns against, breaks the quality manager's frame sampling, and means every game that does it has to remember to restore `autoClear`. Six months later two games do it two different ways and a third has a depth-buffer bug nobody can localise.",
+    "fix": "Make it a first-class, boring part of the contract. Let `create(ctx)` optionally return `{ overlay: { scene, camera } }`; the loop renders it after the main pass with `renderer.autoClear = false; renderer.clearDepth();` and restores state. Then delete the 'escape hatch' wording on `ctx.renderer` and state plainly that games may not call `renderer.render`, `setRenderTarget`, `setPixelRatio`, or mutate `shadowMap`."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "`ctx.cam.shake(amp, ms)` and `ctx.cam.punch(fovDelta, ms)` appear in Design B's ctx and are used by all eight game specs (pop shake, firework punch scaled by shell size, splat shake, star-collect punch, correct-answer punch, party shake). Design A's ctx has no camera-effect service at all.",
+    "why": "The shell owns and configures the camera from a preset and keeps its aspect current. If games implement shake by writing `ctx.camera.position` directly, every game invents its own decay curve, the shakes fight the shell's aspect/resize updates, and a game that throws mid-shake leaves the camera permanently offset (there is no reset on teardown because the camera is recreated — so it happens to survive, but only by luck). It is also the single most-used juice primitive in the games design and its absence will be discovered on game 1.",
+    "fix": "Add `engine/cameraFx.js` exposing `ctx.cam.shake(amp, ms)` and `ctx.cam.punch(fovDelta, ms)`, applied by the loop as an additive offset to a base transform the shell owns, with a hard clamp (amp <= 0.05 world units, fovDelta <= 1.5 deg) so no game can induce motion sickness in a 2-year-old. Auto-cancels at teardown."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "A specifies ONE app-owned particle system: two `InstancedMesh` objects (box flake, 6x4 sphere spark), fixed capacity 400, opaque Lambert, fade-by-scale-to-zero. B's specs need: Fireworks with `particlesPerBurst` up to 260 x `maxConcurrentShells` 6 = ~1560 particles, additive-blended `Points` with per-particle size, willow trails, smoke sprites that fade by OPACITY, plus a second reflected draw; Balloon Pop's confetti as `PlaneGeometry` DoubleSide quads plus 'rubber shreds'; Fish Catch bubbles; Color Mixer droplets.",
+    "why": "Capacity 400 vs 1560 is a straight numeric contradiction — Fireworks would silently recycle live particles from its own previous shell on every burst, so a barrage would show one burst dissolving as the next appears. Additive blending and opacity fade are per-material properties that cannot coexist on one shared `InstancedMesh`. This is the heaviest, most visible game in the arcade and it is specified against a system that cannot render it.",
+    "fix": "Keep A's pooled instanced system for the seven 'confetti' games and raise the spark capacity to 1200 (instanced boxes at that count are trivial on an iPad). Give Fireworks a dedicated additive `Points` emitter as a second, opt-in pooled system (`ctx.particles.sparks` with `blending: AdditiveBlending, depthWrite: false`), still app-owned, still `userData.shared`, still cleared on switch. Accept the duplication — it is ~120 lines and it buys the one game the youngest child will use most. Drop B's Balloon Pop quad-confetti and rubber shreds in favour of A's flakes; nobody under five will notice."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "A's input layer applies 'a global token bucket of 12 taps/second across all pointers; overflow taps are dropped silently (no sound, no particles)'.",
+    "why": "This directly contradicts the design principle stated repeatedly elsewhere in the same set of documents — A §10 'never drop a burst… a toddler who taps must always see something happen', and B's 'Nothing the child does is ever ignored'. A 3-year-old mashing with both hands trivially exceeds 12/s, and the failure looks exactly like a broken app: fingers land, nothing happens, some of the time. Intermittent unresponsiveness is the worst possible feel for this audience.",
+    "fix": "Rate-limit the SOUND, never the event. The game always receives `press`/`tap` and always spawns a visual response; `engine/audio.js` already has a 25 ms per-recipe retrigger guard and a compressor — that is the correct and sufficient anti-mush mechanism. Raise the input bucket to 30/s purely as a runaway guard, and when it trips, keep dispatching the event with `e.throttled = true` so games can skip the particle burst but still show the pop."
+  },
+  {
+    "severity": "major",
+    "area": "engine",
+    "problem": "A's `engine/shared.js` caches `toyMat` materials 'capped at 64' and stamps them `userData.shared = true` so `teardownScene` never disposes them. The behaviour at the cap is unspecified.",
+    "why": "A's own palette is 17 colours x 2 finishes = 34 entries before any game runs. B's specs add dozens of derived tints (balloon knot at 0.85 lightness, dark-green frog mouth, black bee stripes, ink holes, gold stars, per-round animal colours, achieved mix colours, cream trim). The cap will be hit during normal play. If the implementer chooses LRU eviction, the evicted material is disposed while a live mesh in the current scene still references it — the object renders black or throws on the next frame, intermittently, only after a long session. If they choose 'silently stop caching', the shader-precompile-once guarantee quietly degrades and every game switch gets a compile hitch.",
+    "fix": "Remove the cap and make the rule explicit: the cache is keyed by `${hex}|${finish}` and is app-lifetime, never evicted (34 Lambert/Phong materials is a rounding error). Instead, add a DEV-only `console.warn` when the cache exceeds 80 entries, which is a signal that a game is generating continuous colours and should be cloning via `ctx.res.mat()` instead. Document that rule in `art/materials.js` header."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "Memory Match's difficulty floor is contradicted three ways. A: `grid: [[2,2],[2,3],[3,4],[4,4]]` — floor 2x2. B §7 explicitly and correctly: 'The floor must be one pair… Do not let the grid floor be 2x2.' C's `memory/logic.test.js` asserts 'grid dims follow the ramp: 2x2 → 2x3 → 3x4 → 4x4'.",
+    "why": "B is right on developmental grounds — 2x2 is already a working-memory task and a 2-year-old will bounce off it. Worse, C's test ENCODES A's wrong floor as an assertion, so the correct behaviour would be caught by CI as a regression. This is the exact shape of a bug that survives six months: a test defending the wrong thing.",
+    "fix": "Ramp is `1 → 2 → 3 → 4 → 6 → 8` pairs (2x1, 2x2, 3x2, 4x2, 4x3, 4x4) as B specifies. At 1 pair, both cards are the same animal and the child cannot lose. Rewrite C's assertion to `gridForLevel(0)` returns `{cols:2, rows:1}` and add the invariant test that matters: for every level, `cols*rows === pairs*2` and `cols*rows` is even."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "Color Mixer's colour model is contradicted. A's difficulty table: `tolerance 0.30→0.10 (ΔRGB norm)`, `mixDepth`, `paletteSize` — i.e. RGB. B specifies RYB pigment space with Gossett–Chen trilinear interpolation, explicitly because 'blue x yellow = black' in RGB.",
+    "why": "If an implementer follows A's table (it is the one that reads like an engine spec), a child taps blue then yellow and the creature turns muddy dark grey. That is wrong to every 3-year-old on earth and it is the entire point of the game. A's spec also has no reachability guarantee — 'tolerance 0.10 ΔRGB' over a random RGB target is an invisible unwinnable state, which is a fail state in disguise and violates the non-negotiable rules.",
+    "fix": "B's RYB model wins; delete A's Color Mixer row and replace it with B's knob table. Keep B's two non-negotiable rules as engine-enforced: targets are generated by SIMULATING a legal tap sequence (never by sampling RGB), and each splat moves 40% toward the pure pigment so convergence is guaranteed. C's reachability brute-force test is the highest-value test in the suite — keep it and make it a build gate."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "Two entirely different procedural numeral implementations. A §9: hand-authored Bézier outlines → `THREE.Shape` with holes → `ExtrudeGeometry`, in `art/glyphs/digitPaths.js`, flagged as ~150-200 lines and 'a couple of hours of fiddling'. B §8: stroke skeletons → `CatmullRomCurve3` → `TubeGeometry` with sphere joint caps, in `art/digits.js`, with the actual data table already authored, explicitly rejecting outline authoring. Separately, A caches digit geometry in `engine/shared.js` but builds it with `curveSegments: quality.seg(8)`.",
+    "why": "Two designs, two file paths, two visual results, and the outline version has an unwritten and genuinely fiddly authoring task in front of it. The caching detail is a real bug on its own: a shared, never-disposed geometry whose tessellation depends on the quality tier will be built once at whatever tier was active first and then be wrong (chunky low-poly, or too heavy) for the rest of the session after a tier change.",
+    "fix": "Take B's tube-swept version — the data table is already written, it gives rounded joins for free, it needs no hole authoring, and it looks more Play-Doh than an extruded outline. Delete A §9's digit section and `art/glyphs/`. Cache by `${digit}|${segFactor}` so tier changes produce a correct second entry, or simply build digits at a fixed mid tessellation and ignore quality (10 geometries, negligible)."
+  },
+  {
+    "severity": "major",
+    "area": "delivery",
+    "problem": "No design pins a `three` version anywhere, and none states that `package-lock.json` is committed (C's Dockerfile does `COPY package.json package-lock.json ./` and will fail hard without it).",
+    "why": "three.js ships breaking-ish changes roughly monthly. A's design already flags two version-sensitive behaviours it is relying on (`Raycaster` vs `object.visible`, and the WebGL1 removal at r163). `renderer.compile()`'s signature and return value have also changed. Six months from now a fresh `npm install` on a caret range silently upgrades three, and the failure surfaces as 'the hit proxies stopped working' or a shader compile error — on the iPad, with no debugger.",
+    "fix": "Pin exact: `\"three\": \"0.180.0\"` (no caret), commit `package-lock.json`, and put the version plus a one-line 'why we're pinned' note in the README's development section. Add a `docs/three-upgrade.md` checklist with the three behaviours to re-verify (raycast vs material.visible, `renderer.compile` return, colour management defaults). Verify A's flag #4 against the pinned version in the first hour of work rather than trusting the design."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "The four highest-risk pure modules in the engine have no tests in C's plan, which explicitly gives `index.js`-style files a pass: `engine/resources.js` (the leak ledger), `engine/particles.js` free-list and recycle-oldest overflow path, `engine/input.js` drag-lock/pointercancel/debounce state machine, and `engine/audio.js` voice stealing + `stopTag`.",
+    "why": "All four are pure logic with no WebGL and no DOM — the exact category C says it will test exhaustively — and all four are the modules whose bugs are silent and cumulative. A leaked geometry per game switch is invisible for twenty minutes and then the iPad drops frames. A free-list index that double-frees corrupts the particle buffer intermittently. A missed `pointercancel` produces 'the shape stuck to my finger forever', which A itself names as a known bug class. Meanwhile C's plan spends its budget testing `mix()` commutativity.",
+    "fix": "Add four test files. `resources.test.js`: register fakes, assert every `dispose()` called exactly once, listeners removed, timers cleared, double-`disposeAll()` is a no-op, a throwing `onDispose` does not abort the rest. `particles.test.js`: 100k random burst/update cycles, assert `activeCount <= capacity`, free-list has no duplicates, no index appears in both free and live. `input.test.js`: feed synthetic pointer sequences (two-finger drag, pointercancel mid-drag, pointerup out of order) and assert exactly one drag lock, always released. `audio.test.js`: assert a tagged loop survives 30 one-shots and that `stopTag('game')` leaves `tag:'shell'` voices connected."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "C's shuffle-bias test: '100k shuffles of [0,1,2,3], each element lands in each index within ±3% of 25%. Catches the classic off-by-one Fisher–Yates bug.'",
+    "why": "It does not catch it. The naive `j = randInt(n)` variant of Fisher–Yates on n=4 skews position frequencies by roughly 2-3 percentage points — inside the ±3% window. So the test passes on the exact bug it names, while the ±3% band is ~22 sigma at n=100k, meaning it would also never fail on anything else. It is pure theatre and it will be believed.",
+    "fix": "Either tighten to ±0.4% absolute (still ~3 sigma at 100k, and the naive variant fails it by a mile), or better, replace the statistic with a direct structural test: run 200k shuffles of `[0,1,2,3]`, tally all 24 permutations, and assert a chi-square p-value above 0.001. Cheap, decisive, and it names the actual property (uniformity over permutations) rather than a marginal."
+  },
+  {
+    "severity": "major",
+    "area": "delivery",
+    "problem": "C's Playwright spec asserts boot by waiting for an `arcade:ready` event within 10 s, then builds tests 2-4 (external requests, game mount, offline) on top of that. It also notes WebKit on the dev/CI machine may not obtain a WebGL2 context, and handles that only by skipping 'the WebGL-specific assertion'.",
+    "why": "If `createRenderer()` throws for lack of WebGL2, `arcade:ready` never fires and tests 1, 3 and 4 all fail — including test 4, which C correctly identifies as 'the only automated proof that the core product promise holds'. A flaky offline test on a Windows dev box gets disabled within a week, and then nothing verifies offline at all.",
+    "fix": "Decouple the shell from the renderer in the boot sequence. `main.js` registers the SW, mounts the DOM chrome, and dispatches `arcade:shell-ready` BEFORE constructing the WebGLRenderer; it dispatches `arcade:gl-ready` after. Point the offline/no-external-requests/SW tests at `arcade:shell-ready` and only the game-mount test at `arcade:gl-ready`. Then a GPU-less runner still proves offline, precache completeness, and zero external requests — which is where the real risk lives."
+  },
+  {
+    "severity": "major",
+    "area": "delivery",
+    "problem": "The manifest is specified twice, incompatibly. A: `public/manifest.webmanifest`, `<link rel=\"manifest\" href=\"/manifest.webmanifest\">`, plus `scripts/genIcons.mjs` writing to a gitignored `public/icons/`. C: `publicDir: false`, `dist/app.webmanifest` emitted by a Vite plugin, `<link href=\"/app.webmanifest\">`, icons emitted via `this.emitFile`, and nginx has `location = /app.webmanifest`. Container port is also contradicted: A's delivery note says nginx on port 80; C uses `nginxinc/nginx-unprivileged` on 8080, and A's Dockerfile is `nginx:1.27-alpine` (root, port 80).",
+    "why": "Any mix produces a 404 on the manifest — which on iOS means no icons above 16.4, no `short_name`, and a degraded install — with no error message anywhere. The port mismatch means A's `docs/proxy.md` snippet points the reverse proxy at :80 on a container listening on :8080, producing a 502 that looks like a TLS/proxy problem.",
+    "fix": "Take C's pipeline wholesale (`publicDir: false`, plugin-emitted `app.webmanifest` and icons, unprivileged nginx on 8080) and delete A's `public/` directory, `scripts/genIcons.mjs`, and `.gitignore` entry for `public/icons/`. State the internal port ONCE, in the README, and have `docker-compose.yml`, the Traefik label, the Caddyfile and the NPM instructions all quote that number."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "There is no single source of truth for colour. A's brand/sky is `#8FD8FF` (theme-color, boot overlay, clear colour); C's is `#1B1035` with `<meta name=\"color-scheme\" content=\"dark\">` and a `#FFD166` boot mark that appears in no palette. A's `art/palette.js` and B's palette have different hexes and different names for the same roles (`red 0xFF4D4D` vs `#FF4757`; A has `charcoal`, B uses `ink` throughout its eight specs; B uses `lime`/`magenta`, A does not define them).",
+    "why": "B's game specs reference `palette.ink` roughly a dozen times against a palette that does not export it — every one is a runtime `undefined` fed to `new THREE.Color()`, which silently produces black. Meanwhile the install experience is either sky-blue or near-black depending on which document the implementer had open, and the icon generator, the boot screen, the manifest and the in-app clear colour will drift apart within a month.",
+    "fix": "One file, `src/art/palette.js`, exports every colour including `ink`, `lime`, `magenta`. C's `tools/brand.mjs` imports it (plain ESM, Node 24 reads it directly) rather than redeclaring — so the icons, the manifest `theme_color`/`background_color`, the inline boot CSS, and the renderer clear colour are provably the same values. Pick the sky-blue brand: a dark launch screen followed by a bright blue app is a jarring flash, and the arcade is a daytime toy."
+  },
+  {
+    "severity": "major",
+    "area": "games",
+    "problem": "A assigns Fish Catch the `overhead` camera preset (`pos: [0, 12, 0.01]`, looking straight down). B's Fish Catch is designed as a front-viewed tank: five wall planes with a translucent FRONT glass pane and glare streaks, a water SURFACE plane at the top with ripple rings, seaweed swaying upward, a bucket 'at the side' that the fish arc into, and a camera that parallax-follows the net.",
+    "why": "An overhead camera cannot see a front glass pane, a water surface, or vertical seaweed — the entire art recipe becomes unbuildable, and the implementer will either silently rewrite the game or silently rewrite the camera without telling the other. B's version is the better game (the glass, the glare and the bucket are what make it read as a fish tank rather than a top-down grid).",
+    "fix": "Delete the `overhead` preset or repurpose it; give Fish Catch the `table` preset with a slightly raised look-at, or add a `tank` preset (`fov: 40, pos: [0, 2.5, 11], look: [0, 1.5, 0]`). Then re-check the drag plane: `pickPlane(PLANE_Z(0))` at mid-tank depth is correct for a front view, whereas an overhead view needs `PLANE_Y`. That difference is exactly the kind of thing that costs a day if the camera decision is made after the input code."
+  },
+  {
+    "severity": "major",
+    "area": "cross-cutting",
+    "problem": "Realistic scope. Engine + shell (A) is ~30 modules, of which the multi-touch input state machine, the pooled particle system, the audio synthesis layer with a voice limiter, and the quality tier manager are each a day-plus of careful work: call it 3,500-5,000 lines and 2-3 weeks. Delivery (C) is ~1,200 lines plus an unavoidable day of iPad install/SW/standalone debugging you cannot do from Windows. The eight games (B) are 400-900 lines each PLUS their art; Silly Drive alone (48-segment ring buffer, three steering idioms, ortho HUD, continuous engine audio, six 'silly events', cows/ducks/rainbows) is a solid week, Shape Sorter with eight outline shapes and hint escalation is 4-6 days, and `art/animals.js` — eight procedural animals with idle and react animations, feeding two games — is 3-5 days of ART ITERATION, which is an unbounded loop of build → deploy → hand to a child → watch → change. Honest total: 10-14 weeks full-time.",
+    "why": "'Engine + all 8 games in one pass' means the engine's assumptions get validated by game 8 rather than game 1, which is exactly backwards: the four contradictions above (particle capacity, audio loops, second render pass, camera effects) are all engine gaps discovered by writing a game. Building all eight before any of them meets a child also means the difficulty constants — which A honestly flags as untuned guesses — are wrong in eight places simultaneously.",
+    "fix": "Ship a vertical slice first: Firework Sandbox (no difficulty, no state machine, best 2-year-old fit, and it stresses the particle system hardest), Balloon Pop (validates picking forgiveness, difficulty ramp, confetti), and Memory Match at 1-4 pairs with TWO animals (validates the shared animal module, card flip, and the grid layout maths). Prove the whole delivery chain — Docker, install, offline with wifi off — before writing game 2. Then cut in this order: (1) Silly Drive — delete all six 'silly events', keep car + road + stars + cows; it shares almost nothing with the other games and is the largest single build. (2) Color Mixer — ship ONLY B's 'Paint the Creature' mode for v1: no target, no ghost, no frame meter, no RYB target generation, no reachability test; it removes the weakest age-fit AND the most complex logic in one move. (3) Shape Sorter — three shapes (circle/square/triangle), one face, rotation permanently zero in v1. (4) Counting Zoo — cap at 5, pips only, reuse Memory Match's animals, add numerals once `digits.js` exists. Keep Fish Catch intact; it is cheap and reuses drag + picking. Build two animals in week one to prove the primitive-based cuteness before committing to eight."
+  },
+  {
+    "severity": "minor",
+    "area": "delivery",
+    "problem": "`location = /healthz { add_header Content-Type text/plain; return 200 \"ok\\n\"; }` — `add_header` does not replace nginx's own Content-Type, it appends a second one.",
+    "why": "Duplicate `Content-Type` headers; some health-check clients and proxies treat that as malformed. Harmless in practice but it is the kind of thing that gets debugged at 11 pm during a deploy.",
+    "fix": "`location = /healthz { access_log off; default_type text/plain; return 200 \"ok\\n\"; }`."
+  },
+  {
+    "severity": "minor",
+    "area": "delivery",
+    "problem": "Two `verify-dist.mjs` rules will produce false failures as written. Rule 5 requires every precache entry to exist in `dist`, but the list includes `/`, which is not a file. Rule 4 fails the build if any file contains `http://` or `https://`, with 'a small allow-list of comments'.",
+    "why": "Rule 5 fails on the first run. Rule 4 fails because inline SVG icon markup and `document.createElementNS` need the `http://www.w3.org/2000/svg` namespace, and three.js retains some URL strings in error messages even with `legalComments: 'none'`. Both failures land before a single game exists, and the reflex fix is to weaken the checks — losing the one mechanical guarantee of 'no external network calls'.",
+    "fix": "Rule 5: map `/` to `index.html` before the existence check. Rule 4: scan for `https?://` and exclude an explicit allow-list of namespace prefixes (`http://www.w3.org/`) — then treat any other hit as a hard failure and print the offending file plus 40 characters of context, so the fix is obvious rather than mysterious."
+  },
+  {
+    "severity": "minor",
+    "area": "cross-cutting",
+    "problem": "The portrait lockout is specified twice: A's `shell/rotateGate.js` (JS-driven from `layout.isPortrait`, pauses the loop and mutes audio) and C's CSS-only `@media (orientation: portrait)` overlay.",
+    "why": "The CSS version cannot pause the render loop or mute audio, so a child holding the iPad upright gets a full-rate WebGL scene and sound playing behind an overlay — burning battery and heat for nothing, and confusingly still audible. Two implementations also means one of them will rot.",
+    "fix": "Keep A's JS gate as the only implementation (it pauses `loop`, calls `instance.pause?.()`, and mutes). Use the CSS media query purely to paint the overlay's background instantly on first paint, before JS runs, so there is no flash of a squashed scene."
+  },
+  {
+    "severity": "minor",
+    "area": "engine",
+    "problem": "`layout.worldRectAt(camera, dist)` computes `h = 2*d*tan(fov/2)` — but A's home screen uses the `ortho` preset with an `OrthographicCamera`, which has no `.fov`.",
+    "why": "`Math.tan(undefined)` is `NaN`, so `worldRectAt` returns `NaN` dimensions and any home-screen tile placed via `worldSafeRectAt` lands at `NaN` and vanishes. It is a one-line bug that eats an afternoon because the symptom is 'the home screen is empty'.",
+    "fix": "Branch on `camera.isOrthographicCamera` and return `{ w: (right-left)/zoom, h: (top-bottom)/zoom }`. Add the two-case unit test alongside — `worldSafeRectAt` is pure maths and, if wrong, buries tappable objects under the home indicator, which is the failure the function exists to prevent."
+  },
+  {
+    "severity": "minor",
+    "area": "engine",
+    "problem": "Two loose ends in A's input spec: the `input: { press: true, tap: false, drag: false }` metadata on each game module is never consumed by anything the design describes, and `scope.pickNearest(list, maxPx = 50)` hardcodes 50 px while B makes `forgivenessPx` a difficulty knob (90 → 32).",
+    "why": "The dead metadata is a YAGNI violation that a future maintainer will assume is load-bearing. The fixed 50 px silently overrides B's forgiveness ramp, which is the single mechanism that makes Balloon Pop playable by a 2-year-old — at level 0 the child gets 50 px of help instead of 90, and nobody will connect the missed taps to a default argument.",
+    "fix": "Delete the `input` metadata field. Change the signature to `pickNearest(list, maxPx)` with no default and make every call site pass `diff.lerp(90, 32)` (or the game's own constant). Add C-style unit tests for `pickNearestScreen` — it is pure projection maths and it is the most child-facing function in the codebase."
+  },
+  {
+    "severity": "minor",
+    "area": "delivery",
+    "problem": "C's `registerSW` calls `reg.update()` on every `visibilitychange → visible`, and C's InstallGuide offers a 'Play in the browser instead' button.",
+    "why": "(1) On iOS a standalone app foregrounds constantly; this generates a network request to `/sw.js` on every app switch. It contradicts the README's 'zero network requests after the first load' claim and, more practically, means the tablet chats to the server all day for no benefit. (2) If a parent taps 'Play in the browser instead' and hands the iPad over, the child is now inside Safari with visible browser chrome, tabs, and an address bar — a direct violation of 'no way for a child to reach browser UI'.",
+    "fix": "(1) Throttle `check()` to once per hour using a `sessionStorage` timestamp, plus the on-load check. (2) Delete the 'Play in the browser instead' button. If the parent wants to preview, they can — that is what the guide screen already shows them; the button only exists to create the exact hazard the rules forbid."
+  },
+  {
+    "severity": "minor",
+    "area": "cross-cutting",
+    "problem": "Game IDs and directory names differ across designs (A: `balloonPop, fireworks, shapeSorter, colorMixer, sillyDrive, fishCatch, memoryMatch, countingZoo`; C: `balloon, firework, shapes, color, drive, fish, memory, zoo`), engine lives at `src/engine/` in A and `src/core/` in C, and the SW/icon plugins are `scripts/*.mjs` in A and `tools/*.mjs` in C. Counting Zoo's max count is 8 in A's table and 10 in B's (B additionally specifies composing a two-digit `10`).",
+    "why": "C's lazy-import map, every one of C's test file paths, and `difficultyRegistry`'s `Map<gameId, ...>` keys are all written against C's names; A's registry and home tiles against A's. Merging them by hand across ~60 files is exactly the kind of churn that produces a case-mismatched import — which works on the Windows dev box's case-insensitive filesystem and fails only inside the Linux Docker build stage, with a resolution error that names a file the developer can plainly see exists.",
+    "fix": "Freeze one naming table in `src/games/registry.js` (take A's descriptive ids), `src/engine/`, `tools/` for all Node scripts, and lowercase-kebab for every filename so case mismatches are near-impossible. Commit `.gitattributes` with `* text=auto eol=lf` on day one. Resolve the Counting Zoo range to 1-10 with the two-digit composition, since B's `pipLayout` and plaque sizing are already specified for it."
+  }
+]

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arcade</title>
+
+    <!-- viewport-fit=cover is what makes env(safe-area-inset-*) report real
+         values in standalone mode. Without it the canvas letterboxes. -->
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+
+    <meta name="mobile-web-app-capable" content="yes" />
+    <!-- iOS still reads the apple- prefixed form; both are required. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Arcade" />
+    <meta name="theme-color" content="#8fd8ff" />
+    <!-- Stops iOS turning stray digits in the DOM into tappable phone links. -->
+    <meta name="format-detection" content="telephone=no" />
+
+    <link rel="manifest" href="/app.webmanifest" />
+    <!-- apple-touch-icon / icon / apple-touch-startup-image links are injected
+         at build time by tools/vite-plugin-icons.mjs. There are no image files
+         in this repo. -->
+
+    <!-- Inlined so the very first paint is brand-coloured, before styles.css
+         has loaded. A white flash on every launch reads as a broken app. -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #8fd8ff;
+        overflow: hidden;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: #8fd8ff;
+      }
+    </style>
+  </head>
+
+  <body>
+    <canvas id="gl"></canvas>
+
+    <div id="ui">
+      <div id="scrim"></div>
+      <button id="home" aria-label="home" hidden></button>
+      <div id="parentRing" hidden></div>
+      <div id="parentMenu" hidden></div>
+    </div>
+
+    <div id="wipe"></div>
+    <div id="rotate" hidden></div>
+
+    <div id="boot"><div class="plate"></div></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
