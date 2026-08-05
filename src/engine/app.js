@@ -17,6 +17,8 @@ import { createTimers } from './timers.js';
 import { createTweens } from './tween.js';
 import { createRng } from './rng.js';
 import { teardownScene } from './teardown.js';
+import { createInput } from './input.js';
+import { createPicking } from './picking.js';
 import { createDevHud } from './dev-hud.js';
 import * as shared from './shared.js';
 import { PALETTE, TOY } from '../art/palette.js';
@@ -40,6 +42,7 @@ export function createApp({ canvas }) {
   const layout = createLayout(renderer, () => camera);
 
   const hud = createDevHud({ renderer, quality, clock });
+  const input = createInput({ target: canvas, layout });
 
   let current = null; // { module, instance, scene, world, res, timers, tweens }
   let overlayRenderPending = null;
@@ -65,6 +68,10 @@ export function createApp({ canvas }) {
         return camera;
       },
       layout,
+      // Scoped to this game and registered with its pool, so a stale handler
+      // can never fire into a torn-down scene.
+      input: input.scope(res, module.id),
+      picking: createPicking({ getCamera: () => camera, layout }),
       quality: quality.view(),
       res,
       timers,
@@ -138,6 +145,11 @@ export function createApp({ canvas }) {
       current?.instance?.resize?.(layout.state);
     }
 
+    // Wall clock, not game time: resting detection and the parent gate are
+    // about how long a real hand has been on real glass, and they must keep
+    // working on the home screen where no game is running.
+    input.tick(performance.now());
+
     if (current) {
       current.timers.tick(dt);
       current.tweens.tick(dt);
@@ -190,6 +202,7 @@ export function createApp({ canvas }) {
     layout,
     clock,
     hud,
+    input,
     mount,
     unmount,
     goHome,

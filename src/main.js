@@ -11,6 +11,8 @@
 import './styles.css';
 import { createApp } from './engine/app.js';
 import { DUMMIES } from './engine/dummy-scenes.js';
+import { createHomeButton, createGateRing, createRotateHint } from './shell/chrome.js';
+import { createParentMenu, loadPrefs } from './shell/parent-menu.js';
 import { registerServiceWorker } from './pwa/register.js';
 import { maybeShowInstallGuide } from './pwa/install-guide.js';
 import { handleNukeQueryParam } from './pwa/nuke.js';
@@ -62,11 +64,41 @@ function dismissBoot() {
 
 const app = createApp({ canvas: document.getElementById('gl') });
 
+// --- Shell chrome --------------------------------------------------------
+
+const home = createHomeButton({ onHome: () => app.goHome() });
+const gateRing = createGateRing();
+const rotateHint = createRotateHint();
+
+const parentMenu = createParentMenu({
+  onMuteChange: (muted) => console.info('[arcade] mute', muted), // audio lands in phase 4
+  onQualityChange: (value) => {
+    if (value === 'auto') app.quality.unlock();
+    else app.quality.lock(value);
+  },
+});
+
+app.input.onParentGateProgress((p) => gateRing.set(p));
+app.input.onParentGate(() => {
+  gateRing.hide();
+  parentMenu.open();
+});
+
+// Apply the saved quality preference before anything renders.
+{
+  const prefs = loadPrefs();
+  if (prefs.quality !== 'auto') app.quality.lock(prefs.quality);
+}
+
+window.addEventListener('resize', () => rotateHint.update());
+window.addEventListener('orientationchange', () => rotateHint.update());
+
 // The dummy scenes carry their own camera; the real camera rig arrives in
 // phase 5.
 function mountDummy(index) {
   const instance = app.mount(DUMMIES[index % DUMMIES.length]);
   if (instance?.camera) app.setCamera(instance.camera);
+  home.show();
   return instance;
 }
 
@@ -92,5 +124,11 @@ window.__arcade = {
   app,
   mountDummy,
   stats: () => app.stats(),
-  goHome: () => app.goHome(),
+  goHome: () => {
+    app.goHome();
+    home.hide();
+  },
+  home,
+  parentMenu,
+  rotateHint,
 };
