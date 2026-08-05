@@ -52,6 +52,53 @@ test.beforeEach(async ({ page }) => {
   await page.waitForFunction(() => window.__arcade, null, { timeout: 10000 });
 });
 
+test('a real tap actually reaches the canvas', async ({ page }) => {
+  // REGRESSION, and the reason this test uses page.touchscreen rather than a
+  // dispatched event. The parent menu's overlay carried an inline
+  // `display:grid`, which beats the UA stylesheet's `[hidden]{display:none}`,
+  // so `hidden = true` did nothing and a full-screen transparent overlay sat
+  // on top of the canvas swallowing every touch. The arcade was completely
+  // unresponsive on the tablet while looking perfectly fine.
+  //
+  // Every other test in this file dispatches events straight onto the canvas,
+  // which bypasses hit-testing and cannot see this class of bug at all.
+  await page.waitForTimeout(700); // let the boot screen clear
+
+  const topElement = await page.evaluate(() => {
+    const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+    return el ? el.id || el.tagName : 'none';
+  });
+  expect(topElement).toBe('gl');
+
+  await mountProbe(page);
+  await page.touchscreen.tap(400, 500);
+
+  const presses = await page.evaluate(() => window.__events.filter((e) => e.type === 'press'));
+  expect(presses).toHaveLength(1);
+});
+
+test('nothing invisible covers the canvas at any corner', async ({ page }) => {
+  await page.waitForTimeout(700);
+  const covering = await page.evaluate(() => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    // Sample well inside the edges, avoiding the home button's top-right corner.
+    const points = [
+      [w * 0.5, h * 0.5],
+      [w * 0.15, h * 0.2],
+      [w * 0.15, h * 0.85],
+      [w * 0.85, h * 0.85],
+    ];
+    return points
+      .map(([x, y]) => {
+        const el = document.elementFromPoint(x, y);
+        return el ? el.id || el.tagName : 'none';
+      })
+      .filter((id) => id !== 'gl');
+  });
+  expect(covering).toEqual([]);
+});
+
 test('four simultaneous fingers each produce a press', async ({ page }) => {
   // A toddler puts a whole hand on the glass. Every contact must register —
   // this is the single behaviour the whole multi-touch design exists for.

@@ -19,11 +19,12 @@ import { createRng } from './rng.js';
 import { teardownScene } from './teardown.js';
 import { createInput } from './input.js';
 import { createPicking } from './picking.js';
+import { createAudio } from './audio.js';
 import { createDevHud } from './dev-hud.js';
 import * as shared from './shared.js';
 import { PALETTE, TOY } from '../art/palette.js';
 
-export function createApp({ canvas }) {
+export function createApp({ canvas, initialMuted = false }) {
   const quality = createQuality({
     onChange: (tier, reason) => console.info(`[arcade] quality -> ${tier.name} (${reason})`),
   });
@@ -43,6 +44,13 @@ export function createApp({ canvas }) {
 
   const hud = createDevHud({ renderer, quality, clock });
   const input = createInput({ target: canvas, layout });
+  const audio = createAudio({ muted: initialMuted });
+
+  // Every touch, not a one-time listener. On iOS the context can be suspended
+  // again at any point by the system — a lock, Siri, an AirPods connection —
+  // and the next touch is the only guaranteed chance to bring it back. unlock()
+  // is cheap when everything is already healthy.
+  canvas.addEventListener('pointerdown', () => audio.unlock(), { passive: true });
 
   let current = null; // { module, instance, scene, world, res, timers, tweens }
   let overlayRenderPending = null;
@@ -71,6 +79,15 @@ export function createApp({ canvas }) {
       // Scoped to this game and registered with its pool, so a stale handler
       // can never fire into a torn-down scene.
       input: input.scope(res, module.id),
+      // Loops are tagged with the game id so teardown can stop everything this
+      // game started, even a drone the game itself forgot to stop.
+      audio: {
+        play: (name, params) => audio.play(name, params),
+        loop: (opts = {}) => audio.loop({ ...opts, tag: module.id }),
+        get muted() {
+          return audio.muted;
+        },
+      },
       picking: createPicking({ getCamera: () => camera, layout }),
       quality: quality.view(),
       res,
@@ -100,6 +117,10 @@ export function createApp({ canvas }) {
     } catch (err) {
       console.error('[arcade] game dispose threw', err);
     }
+
+    // Before the pool: a loop node holding a reference to a disposed graph is
+    // the one thing that keeps making noise after a game is gone.
+    audio.stopTag(current.module.id);
 
     current.res.disposeAll();
     teardownScene(current.scene);
@@ -186,9 +207,15 @@ export function createApp({ canvas }) {
     if (document.visibilityState === 'hidden') {
       loop.pause();
       current?.instance?.pause?.();
+      // Nothing should play into a locked screen or over another app.
+      audio.suspend();
     } else {
       current?.instance?.resume?.();
       loop.resume();
+      // Do NOT resume audio here — iOS only reliably resumes inside a user
+      // gesture, and calling it outside one can leave the context in the
+      // running-but-silent state this engine exists to detect. The next touch
+      // brings it back.
     }
   });
 
@@ -203,6 +230,7 @@ export function createApp({ canvas }) {
     clock,
     hud,
     input,
+    audio,
     mount,
     unmount,
     goHome,

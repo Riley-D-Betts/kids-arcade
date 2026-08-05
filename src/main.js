@@ -62,7 +62,8 @@ function dismissBoot() {
   setTimeout(() => boot.remove(), 600);
 }
 
-const app = createApp({ canvas: document.getElementById('gl') });
+const prefs = loadPrefs();
+const app = createApp({ canvas: document.getElementById('gl'), initialMuted: prefs.muted });
 
 // --- Shell chrome --------------------------------------------------------
 
@@ -71,7 +72,7 @@ const gateRing = createGateRing();
 const rotateHint = createRotateHint();
 
 const parentMenu = createParentMenu({
-  onMuteChange: (muted) => console.info('[arcade] mute', muted), // audio lands in phase 4
+  onMuteChange: (muted) => app.audio.setMuted(muted),
   onQualityChange: (value) => {
     if (value === 'auto') app.quality.unlock();
     else app.quality.lock(value);
@@ -85,10 +86,7 @@ app.input.onParentGate(() => {
 });
 
 // Apply the saved quality preference before anything renders.
-{
-  const prefs = loadPrefs();
-  if (prefs.quality !== 'auto') app.quality.lock(prefs.quality);
-}
+if (prefs.quality !== 'auto') app.quality.lock(prefs.quality);
 
 window.addEventListener('resize', () => rotateHint.update());
 window.addEventListener('orientationchange', () => rotateHint.update());

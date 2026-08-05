@@ -32,11 +32,17 @@ export function createParentMenu({ onMuteChange, onQualityChange }) {
   const prefs = loadPrefs();
   let open = false;
 
+  // `display` is NOT set here, and must not be.
+  //
+  // An inline `display:grid` beats the UA stylesheet's `[hidden]{display:none}`,
+  // so `root.hidden = true` would have no effect and this full-screen overlay
+  // would sit invisibly on top of the canvas forever, swallowing every touch.
+  // The arcade would be completely unresponsive on the tablet while looking
+  // perfectly fine. Visibility is driven explicitly by open()/close() below.
   root.style.cssText = [
     'position:fixed',
     'inset:0',
     'z-index:60',
-    'display:grid',
     'place-items:center',
     'background:rgba(0,0,0,.5)',
     'pointer-events:auto',
@@ -149,10 +155,12 @@ export function createParentMenu({ onMuteChange, onQualityChange }) {
       open = true;
       await render();
       root.hidden = false;
+      root.style.display = 'grid';
     },
     close() {
       open = false;
       root.hidden = true;
+      root.style.display = 'none';
       root.innerHTML = '';
     },
     toggle() {
@@ -161,6 +169,6 @@ export function createParentMenu({ onMuteChange, onQualityChange }) {
     prefs,
   };
 
-  root.hidden = true;
+  api.close();
   return api;
 }

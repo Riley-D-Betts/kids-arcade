@@ -46,6 +46,21 @@ export const blocks = {
       cubes.push(mesh);
     }
 
+    // Tap anything to hear the ladder walk up, then reset. Lets the audio
+    // engine be checked by ear on the actual iPad, which is the only place the
+    // interesting failures happen.
+    let step = 0;
+    let lastTap = -Infinity;
+    ctx.input.onPress((e) => {
+      if (ctx.clock.time - lastTap > 1.5) step = 0;
+      lastTap = ctx.clock.time;
+      ctx.audio.play('pop');
+      ctx.audio.play('chime', { step });
+      step = (step + 1) % 8;
+      const hit = ctx.picking.pick(e.x, e.y, cubes, 60);
+      if (hit) hit.scale.setScalar(1.35);
+    });
+
     ctx.timers.every(500, () => {
       group.scale.setScalar(1 + (ctx.rng() - 0.5) * 0.06);
     });
@@ -56,7 +71,12 @@ export const blocks = {
       camera,
       update(dt) {
         group.rotation.y += dt * 0.4;
-        for (let i = 0; i < cubes.length; i++) cubes[i].rotation.x += dt * (0.3 + i * 0.02);
+        for (let i = 0; i < cubes.length; i++) {
+          cubes[i].rotation.x += dt * (0.3 + i * 0.02);
+          // Ease any tapped cube back to normal size.
+          const s = cubes[i].scale.x;
+          if (s > 1) cubes[i].scale.setScalar(Math.max(1, s - dt * 1.6));
+        }
       },
     };
   },
