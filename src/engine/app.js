@@ -1,0 +1,223 @@
+// The orchestrator. Owns the renderer, the loop and the router; assembles the
+// ctx handed to each game; runs the teardown sequence.
+//
+// Phase 2 scope: ctx carries the pieces that exist today. input, audio,
+// particles, cam and diff are added by their own phases (3, 4, 5, 6) — the
+// contract in docs is the target shape, and this assembles the part of it that
+// is real. Games are not written until phase 7, so nothing depends on the gaps.
+
+import * as THREE from 'three';
+import { createRenderer } from './renderer.js';
+import { createClock } from './clock.js';
+import { createLoop } from './loop.js';
+import { createQuality } from './quality.js';
+import { createLayout } from './layout.js';
+import { createResourcePool } from './resources.js';
+import { createTimers } from './timers.js';
+import { createTweens } from './tween.js';
+import { createRng } from './rng.js';
+import { teardownScene } from './teardown.js';
+import { createDevHud } from './dev-hud.js';
+import * as shared from './shared.js';
+import { PALETTE, TOY } from '../art/palette.js';
+
+export function createApp({ canvas }) {
+  const quality = createQuality({
+    onChange: (tier, reason) => console.info(`[arcade] quality -> ${tier.name} (${reason})`),
+  });
+
+  const { renderer, applyTier, stats, resetFrameStats, onContextLost, dispose } = createRenderer({
+    canvas,
+    quality,
+  });
+
+  const clock = createClock();
+
+  // A placeholder camera so layout has something to size before a game mounts.
+  // Passed as a getter: games bring their own camera and setCamera() swaps it,
+  // so layout must always read the current one.
+  let camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
+  const layout = createLayout(renderer, () => camera);
+
+  const hud = createDevHud({ renderer, quality, clock });
+
+  let current = null; // { module, instance, scene, world, res, timers, tweens }
+  let overlayRenderPending = null;
+
+  function buildCtx(module) {
+    const res = createResourcePool(module.id);
+    const timers = createTimers(res);
+    const tweens = createTweens(res);
+
+    const scene = new THREE.Scene();
+    // Everything a game builds goes in `world`, not `scene`. camera-fx shakes
+    // this group rather than the camera, so picking rays stay valid.
+    const world = new THREE.Group();
+    scene.add(world);
+
+    // Seeded per mount so a session is reproducible from the log if needed.
+    const rng = createRng((Date.now() ^ (clock.frame * 2654435761)) >>> 0);
+
+    const ctx = {
+      scene,
+      world,
+      get camera() {
+        return camera;
+      },
+      layout,
+      quality: quality.view(),
+      res,
+      timers,
+      tween: tweens,
+      rng,
+      palette: PALETTE,
+      toy: TOY,
+      shared,
+      clock,
+      goHome: () => goHome(),
+      log: hud.log,
+    };
+
+    return { res, timers, tweens, scene, world, ctx };
+  }
+
+  function unmount() {
+    if (!current) return;
+
+    // Order matters. The instance's own dispose() runs first so it can cancel
+    // things while its objects are still valid; then the pool (which cancels
+    // timers, tweens and listeners); then the scene-graph sweep as a backstop
+    // for anything the game forgot to register.
+    try {
+      current.instance?.dispose?.();
+    } catch (err) {
+      console.error('[arcade] game dispose threw', err);
+    }
+
+    current.res.disposeAll();
+    teardownScene(current.scene);
+
+    current = null;
+    overlayRenderPending = null;
+  }
+
+  /**
+   * @param {object} module a game module (see docs/contract.md)
+   */
+  function mount(module) {
+    unmount();
+
+    const { res, timers, tweens, scene, world, ctx } = buildCtx(module);
+
+    let instance;
+    try {
+      instance = module.create(ctx);
+    } catch (err) {
+      console.error(`[arcade] ${module.id} failed to create`, err);
+      res.disposeAll();
+      teardownScene(scene);
+      return null;
+    }
+
+    current = { module, instance, scene, world, res, timers, tweens };
+
+    // Force a layout pass so the game gets a resize() with real numbers before
+    // its first frame.
+    layout.sync(quality.tier.dprCap);
+    instance.resize?.(layout.state);
+
+    return instance;
+  }
+
+  function goHome() {
+    unmount();
+  }
+
+  function frame(dt, time, frameMs) {
+    if (layout.sync(quality.tier.dprCap)) {
+      current?.instance?.resize?.(layout.state);
+    }
+
+    if (current) {
+      current.timers.tick(dt);
+      current.tweens.tick(dt);
+      try {
+        current.instance.update?.(dt, time);
+      } catch (err) {
+        console.error(`[arcade] ${current.module.id} update threw`, err);
+      }
+    }
+
+    resetFrameStats();
+    if (current) {
+      renderer.render(current.scene, camera);
+
+      // A game may supply a second pass for HUD-ish content (a steering wheel,
+      // a progress row) that must not be affected by camera shake.
+      const overlay = current.instance.overlay;
+      if (overlay?.scene && overlay?.camera) {
+        renderer.autoClear = false;
+        renderer.clearDepth();
+        renderer.render(overlay.scene, overlay.camera);
+        renderer.autoClear = true;
+      }
+    }
+
+    hud.frame(frameMs);
+  }
+
+  const loop = createLoop({ renderer, clock, quality, onFrame: frame });
+
+  // Pause when backgrounded. Without this the loop keeps integrating while the
+  // iPad is locked, and audio nodes keep running against a suspended context.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      loop.pause();
+      current?.instance?.pause?.();
+    } else {
+      current?.instance?.resume?.();
+      loop.resume();
+    }
+  });
+
+  onContextLost(() => {
+    loop.pause();
+  });
+
+  return {
+    renderer,
+    quality,
+    layout,
+    clock,
+    hud,
+    mount,
+    unmount,
+    goHome,
+    start: () => loop.start(),
+    stop: () => loop.stop(),
+    stats,
+
+    /** Swap the active camera. Called by the camera rig in phase 5. */
+    setCamera(next) {
+      camera = next;
+      layout.sync(quality.tier.dprCap);
+    },
+
+    applyTier,
+
+    destroy() {
+      loop.stop();
+      unmount();
+      dispose();
+    },
+
+    get current() {
+      return current?.module?.id ?? null;
+    },
+
+    /** The live scene graph. For tests and on-device debugging only. */
+    debugScene() {
+      return current?.scene ?? null;
+    },
+  };
+}
