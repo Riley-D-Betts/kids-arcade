@@ -207,6 +207,12 @@ export function createApp({ canvas, initialMuted = false }) {
       } catch (err) {
         console.error(`[arcade] ${current.module.id} update threw`, err);
       }
+      // The app owns the shared particle pool and the shake, so the app drives
+      // them; games only emit and request. Without this the emissions land in
+      // a system that never simulates them — every call succeeds, the
+      // particles are stored, and absolutely nothing appears on screen.
+      current.cam.update(dt);
+      particles.update(dt);
     }
 
     resetFrameStats();
@@ -293,6 +299,11 @@ export function createApp({ canvas, initialMuted = false }) {
     /** The live scene graph. For tests and on-device debugging only. */
     debugScene() {
       return current?.scene ?? null;
+    },
+
+    /** The live camera. Lets a test project a world object to screen space. */
+    debugCamera() {
+      return camera;
     },
   };
 }

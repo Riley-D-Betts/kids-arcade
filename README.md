@@ -23,8 +23,8 @@ web fonts in this repository — only code.
 | 1 | Delivery chain: icons, manifest, service worker, Docker, Cloudflare | done |
 | 2 | Engine core | done |
 | 3–6 | Input, audio, art kit, shell + difficulty | done |
-| 7 | Balloon Pop + Fireworks | next |
-| 8–9 | The other six games | |
+| 7 | Balloon Pop + Fireworks | done |
+| 8–9 | The other six games | next |
 | 10 | Polish | |
 
 Full design: `docs/superpowers/specs/2026-08-05-kids-arcade-design.md`.

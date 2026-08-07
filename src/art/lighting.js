@@ -9,8 +9,19 @@
 
 import * as THREE from 'three';
 
-/** Daylight. Used by seven of the eight games. */
-export function applyStandardRig(scene, quality, res) {
+/**
+ * Daylight. Used by seven of the eight games.
+ *
+ * @param {number} [opts.fill] a head-on fill, off by default.
+ *
+ * The key sits high and to the side, which is correct when a camera looks DOWN
+ * at objects and sees their lit top faces. Cameras that look horizontally —
+ * the `sky` and `road` presets, and the orthographic home screen — see almost
+ * nothing but front faces, which that key barely reaches, and everything
+ * renders as a muted, dirty version of the palette. Those views pass a fill.
+ * Keep it under ~0.4 or the sum starts clipping saturated hues.
+ */
+export function applyStandardRig(scene, quality, res, { fill = 0 } = {}) {
   const hemi = new THREE.HemisphereLight(0xbfe9ff, 0xffe9c8, 0.45);
   scene.add(hemi);
 
@@ -47,7 +58,15 @@ export function applyStandardRig(scene, quality, res) {
     scene.add(rim);
   }
 
-  return { hemi, key, rim };
+  let front = null;
+  if (fill > 0) {
+    front = new THREE.DirectionalLight(0xffffff, fill);
+    front.position.set(0.4, 1.2, 6);
+    scene.add(front);
+    scene.add(front.target);
+  }
+
+  return { hemi, key, rim, front };
 }
 
 /**
