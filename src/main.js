@@ -2,18 +2,18 @@
 //
 // Owns the things that must exist before anything else can receive input, and
 // the things that outlive every game: the iOS gesture suppressors, the boot
-// screen, the service worker, and the app itself.
-//
-// PHASE 2 SCOPE: there is no home screen or game registry yet, so this mounts
-// one of two dummy scenes and exposes a small harness on window.__arcade for
-// the leak test. Phase 6 replaces that with the real shell.
+// screen, the service worker, the shell chrome, and the router between the
+// home screen and the eight games.
 
 import './styles.css';
 import { createApp } from './engine/app.js';
-import { DUMMIES } from './engine/dummy-scenes.js';
+import { home } from './shell/home.js';
+import { gameById, GAMES } from './games/registry.js';
 import { artBench } from './engine/art-bench.js';
+import { DUMMIES } from './engine/dummy-scenes.js';
 import { createHomeButton, createGateRing, createRotateHint } from './shell/chrome.js';
 import { createParentMenu, loadPrefs } from './shell/parent-menu.js';
+import { createTransition } from './shell/transition.js';
 import { registerServiceWorker } from './pwa/register.js';
 import { maybeShowInstallGuide } from './pwa/install-guide.js';
 import { handleNukeQueryParam } from './pwa/nuke.js';
@@ -68,7 +68,8 @@ const app = createApp({ canvas: document.getElementById('gl'), initialMuted: pre
 
 // --- Shell chrome --------------------------------------------------------
 
-const home = createHomeButton({ onHome: () => app.goHome() });
+const transition = createTransition();
+const homeButton = createHomeButton({ onHome: () => goHome() });
 const gateRing = createGateRing();
 const rotateHint = createRotateHint();
 
@@ -86,27 +87,56 @@ app.input.onParentGate(() => {
   parentMenu.open();
 });
 
-// Apply the saved quality preference before anything renders.
 if (prefs.quality !== 'auto') app.quality.lock(prefs.quality);
 
 window.addEventListener('resize', () => rotateHint.update());
 window.addEventListener('orientationchange', () => rotateHint.update());
 
-// The dummy scenes carry their own camera; the real camera rig arrives in
-// phase 5.
-const SCENES = [...DUMMIES, artBench];
+// --- Router --------------------------------------------------------------
 
-function mountDummy(index) {
-  const instance = app.mount(SCENES[index % SCENES.length]);
-  if (instance?.camera) app.setCamera(instance.camera);
-  home.show();
-  return instance;
+// Chunks are cached after the first load, so re-entering a game is instant.
+const loaded = new Map();
+let busy = false;
+
+function showHome() {
+  app.mount(home);
+  homeButton.hide();
 }
 
-// ?scene=art mounts the art bench directly, so phase 5 can be eyeballed on the
-// tablet without cycling through the dummies.
-const wanted = new URLSearchParams(location.search).get('scene');
-mountDummy(wanted === 'art' ? SCENES.indexOf(artBench) : 0);
+async function launch(id) {
+  const entry = gameById(id);
+  if (!entry || busy) return;
+  busy = true;
+
+  await transition.cover(async () => {
+    try {
+      let module = loaded.get(id);
+      if (!module) {
+        module = (await entry.load()).default;
+        loaded.set(id, module);
+      }
+      app.mount(module);
+      homeButton.show();
+    } catch (err) {
+      // A chunk that will not load must never strand a child on a blank
+      // screen. Put them back somewhere they can touch.
+      console.error(`[arcade] failed to launch ${id}`, err);
+      showHome();
+    }
+  });
+
+  busy = false;
+}
+
+async function goHome() {
+  if (busy) return;
+  busy = true;
+  await transition.cover(() => showHome());
+  busy = false;
+}
+
+app.onLaunch(launch);
+showHome();
 app.start();
 
 // Dismiss the boot screen once a frame has actually rendered, not on a timer.
@@ -123,21 +153,37 @@ requestAnimationFrame(() => {
 // iPad, where there is no address bar to escape it from.
 registerServiceWorker();
 
-// Harness for tests and on-device poking. Phase 6 narrows this to the shell.
+// Deep links for on-device testing: /?game=balloon-pop, /?scene=art
+{
+  const params = new URLSearchParams(location.search);
+  const wanted = params.get('game');
+  if (wanted) launch(wanted);
+  else if (params.get('scene') === 'art') {
+    app.mount(artBench);
+    homeButton.show();
+  }
+}
+
+// Test and on-device harness.
 window.__arcade = {
   app,
-  mountDummy,
-  SCENES,
-  mountArtBench: () => {
-    const i = SCENES.indexOf(artBench);
-    return mountDummy(i);
+  games: GAMES.map((g) => g.id),
+  launch,
+  goHome,
+  showHome,
+  mountArtBench: () => app.mount(artBench),
+  // Engine-level harness: the dummy scenes deliberately allocate the things
+  // that leak in practice (per-instance geometry, a canvas texture, an
+  // unregistered mesh), so the engine tests exercise teardown rather than the
+  // well-behaved real games.
+  mountDummy: (i) => {
+    const instance = app.mount(DUMMIES[i % DUMMIES.length]);
+    if (instance?.camera) app.setCamera(instance.camera);
+    homeButton.show();
+    return instance;
   },
   stats: () => app.stats(),
-  goHome: () => {
-    app.goHome();
-    home.hide();
-  },
-  home,
+  home: homeButton,
   parentMenu,
   rotateHint,
 };

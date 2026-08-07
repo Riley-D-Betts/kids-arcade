@@ -195,7 +195,11 @@ test('the home button works when pressed and released on it', async ({ page }) =
     btn.dispatchEvent(new PointerEvent('pointerup', { pointerId: 9, bubbles: true }));
   });
 
-  expect(await page.evaluate(() => window.__arcade.app.current)).toBeNull();
+  // goHome now mounts the home screen rather than leaving nothing mounted —
+  // a child must always have something on screen they can touch.
+  await expect
+    .poll(() => page.evaluate(() => window.__arcade.app.current), { timeout: 8000 })
+    .toBe('home');
 });
 
 test('three held fingers open the parent menu', async ({ page }) => {

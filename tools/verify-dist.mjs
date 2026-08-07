@@ -108,6 +108,69 @@ if (!/const PRECACHE = \[/.test(swCode)) {
   fail('sw.js has no substituted precache array — the template substitution did not take.');
 }
 
+// --- code splitting is real, not nominal ----------------------------------
+//
+// The trap this exists for: the home screen needs an icon and an accent colour
+// for all eight games. If it got those from the game modules, Rollup would
+// hoist every game into the entry chunk and the lazy `import()` would still
+// "work" — you would get all the complexity of code splitting and none of the
+// benefit, and nothing would detect it. Icons therefore live in the entry
+// chunk (src/shell/icons.js) and implementations stay lazy.
+
+const GAME_IDS = [
+  'balloon-pop',
+  'fireworks',
+  'memory-match',
+  'counting-zoo',
+  'fish-catch',
+  'shape-sorter',
+  'silly-drive',
+  'color-mixer',
+];
+
+const jsFiles = urls.filter((u) => u.startsWith('/assets/') && u.endsWith('.js'));
+const sources = new Map(jsFiles.map((u) => [u, readFileSync(join(dist, u.slice(1)), 'utf8')]));
+
+// The entry is whichever chunk index.html actually loads.
+let entryUrl = null;
+try {
+  const html = readFileSync(join(dist, 'index.html'), 'utf8');
+  const match = /<script[^>]+src="([^"]+\.js)"/.exec(html);
+  entryUrl = match ? match[1] : null;
+} catch {
+  /* reported elsewhere */
+}
+
+if (!entryUrl) {
+  fail('could not find the entry script in index.html.');
+} else {
+  const entrySource = sources.get(entryUrl) ?? '';
+  const chunksById = new Map();
+
+  for (const id of GAME_IDS) {
+    const marker = `game-chunk-${id}`;
+    if (entrySource.includes(marker)) {
+      fail(
+        `${id} was hoisted into the entry chunk — its lazy import is not real. ` +
+          `Something in the entry graph imports the game module directly ` +
+          `(usually the home screen reaching for an icon or a colour).`,
+      );
+    }
+    const owning = jsFiles.filter((u) => u !== entryUrl && sources.get(u).includes(marker));
+    if (owning.length === 0) fail(`no chunk contains ${id} — is it in the registry?`);
+    if (owning.length > 1) fail(`${id} appears in ${owning.length} chunks: ${owning.join(', ')}`);
+    if (owning.length === 1) chunksById.set(id, owning[0]);
+  }
+
+  const distinct = new Set(chunksById.values());
+  if (chunksById.size === GAME_IDS.length && distinct.size !== GAME_IDS.length) {
+    fail(
+      `expected ${GAME_IDS.length} separate game chunks, found ${distinct.size} — ` +
+        `some games were merged into a shared chunk.`,
+    );
+  }
+}
+
 // --- icons ----------------------------------------------------------------
 
 const REQUIRED_ICONS = [

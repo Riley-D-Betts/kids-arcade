@@ -33,7 +33,7 @@ test.describe('engine', () => {
       // would only be valid if they were the same scene — the dummies hold
       // very different object counts (12 geometries vs 2), so an empty
       // baseline is the only honest comparison.
-      window.__arcade.goHome();
+      window.__arcade.app.unmount();
       await frame();
       const before = stats();
 
@@ -42,7 +42,7 @@ test.describe('engine', () => {
         await frame();
       }
 
-      window.__arcade.goHome();
+      window.__arcade.app.unmount();
       await frame();
       const after = stats();
 
@@ -65,13 +65,13 @@ test.describe('engine', () => {
     await page.waitForFunction(() => window.__arcade, null, { timeout: 10000 });
 
     const report = await page.evaluate(async () => {
-      const { mountDummy, goHome, stats } = window.__arcade;
+      const { mountDummy, stats, app } = window.__arcade;
       const frame = () => new Promise((r) => requestAnimationFrame(r));
 
       // Warm caches first.
       mountDummy(0);
       await frame();
-      goHome();
+      app.unmount();
       await frame();
 
       const empty = stats();
@@ -79,7 +79,7 @@ test.describe('engine', () => {
       await frame();
       await frame();
       const loaded = stats();
-      goHome();
+      app.unmount();
       await frame();
       const unloaded = stats();
 

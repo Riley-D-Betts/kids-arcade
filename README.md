@@ -21,9 +21,9 @@ web fonts in this repository — only code.
 |---|---|---|
 | 0 | Skeleton, iOS shell, palette | done |
 | 1 | Delivery chain: icons, manifest, service worker, Docker, Cloudflare | done |
-| 2 | Engine core | next |
-| 3–6 | Input, audio, art kit, shell + difficulty | |
-| 7 | Balloon Pop + Fireworks | |
+| 2 | Engine core | done |
+| 3–6 | Input, audio, art kit, shell + difficulty | done |
+| 7 | Balloon Pop + Fireworks | next |
 | 8–9 | The other six games | |
 | 10 | Polish | |
 

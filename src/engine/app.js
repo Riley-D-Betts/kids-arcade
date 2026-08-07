@@ -20,6 +20,10 @@ import { teardownScene } from './teardown.js';
 import { createInput } from './input.js';
 import { createPicking } from './picking.js';
 import { createAudio } from './audio.js';
+import { createParticles } from './particles.js';
+import { createCameraFx } from './camera-fx.js';
+import { difficultyFor, rememberDifficulty } from './difficulty-registry.js';
+import { createCamera } from '../art/camera-rig.js';
 import { createDevHud } from './dev-hud.js';
 import * as shared from './shared.js';
 import { PALETTE, TOY } from '../art/palette.js';
@@ -46,12 +50,19 @@ export function createApp({ canvas, initialMuted = false }) {
   const input = createInput({ target: canvas, layout });
   const audio = createAudio({ muted: initialMuted });
 
+  // ONE particle pool for the whole page, not one per game. It is the single
+  // largest allocation in the app, and rebuilding it on every launch would
+  // stutter exactly when a child is most excited. Cleared between games.
+  const particles = createParticles({ quality: quality.view() });
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
   // Every touch, not a one-time listener. On iOS the context can be suspended
   // again at any point by the system — a lock, Siri, an AirPods connection —
   // and the next touch is the only guaranteed chance to bring it back. unlock()
   // is cheap when everything is already healthy.
   canvas.addEventListener('pointerdown', () => audio.unlock(), { passive: true });
 
+  let launchHandler = null;
   let current = null; // { module, instance, scene, world, res, timers, tweens }
   let overlayRenderPending = null;
 
@@ -61,10 +72,14 @@ export function createApp({ canvas, initialMuted = false }) {
     const tweens = createTweens(res);
 
     const scene = new THREE.Scene();
+    const diff = difficultyFor(module.id, module.difficulty);
     // Everything a game builds goes in `world`, not `scene`. camera-fx shakes
     // this group rather than the camera, so picking rays stay valid.
     const world = new THREE.Group();
     scene.add(world);
+    // The shared pool follows the active scene rather than belonging to one.
+    scene.add(particles.group);
+    const cam = createCameraFx({ world, reducedMotion });
 
     // Seeded per mount so a session is reproducible from the log if needed.
     const rng = createRng((Date.now() ^ (clock.frame * 2654435761)) >>> 0);
@@ -89,6 +104,9 @@ export function createApp({ canvas, initialMuted = false }) {
         },
       },
       picking: createPicking({ getCamera: () => camera, layout }),
+      particles,
+      cam,
+      diff,
       quality: quality.view(),
       res,
       timers,
@@ -99,10 +117,11 @@ export function createApp({ canvas, initialMuted = false }) {
       shared,
       clock,
       goHome: () => goHome(),
+      onLaunch: (id) => launchHandler?.(id),
       log: hud.log,
     };
 
-    return { res, timers, tweens, scene, world, ctx };
+    return { res, timers, tweens, scene, world, ctx, cam };
   }
 
   function unmount() {
@@ -121,6 +140,11 @@ export function createApp({ canvas, initialMuted = false }) {
     // Before the pool: a loop node holding a reference to a disposed graph is
     // the one thing that keeps making noise after a game is gone.
     audio.stopTag(current.module.id);
+    rememberDifficulty(current.module.id);
+    // Detach BEFORE the scene sweep, or teardownScene would dispose the
+    // shared pool's geometry and every later game would render nothing.
+    particles.clear();
+    current.scene.remove(particles.group);
 
     current.res.disposeAll();
     teardownScene(current.scene);
@@ -135,7 +159,10 @@ export function createApp({ canvas, initialMuted = false }) {
   function mount(module) {
     unmount();
 
-    const { res, timers, tweens, scene, world, ctx } = buildCtx(module);
+    const { res, timers, tweens, scene, world, ctx, cam } = buildCtx(module);
+    // The camera comes from the module's named preset, so scale is consistent
+    // across the arcade. A game may still return its own to override.
+    camera = createCamera(module.camera ?? 'table', layout.state);
 
     let instance;
     try {
@@ -147,7 +174,8 @@ export function createApp({ canvas, initialMuted = false }) {
       return null;
     }
 
-    current = { module, instance, scene, world, res, timers, tweens };
+    if (instance.camera) camera = instance.camera;
+    current = { module, instance, scene, world, res, timers, tweens, cam };
 
     // Force a layout pass so the game gets a resize() with real numbers before
     // its first frame.
@@ -231,6 +259,7 @@ export function createApp({ canvas, initialMuted = false }) {
     hud,
     input,
     audio,
+    particles,
     mount,
     unmount,
     goHome,
@@ -245,6 +274,11 @@ export function createApp({ canvas, initialMuted = false }) {
     },
 
     applyTier,
+
+    /** The shell registers here; the home screen calls it through ctx. */
+    onLaunch(fn) {
+      launchHandler = fn;
+    },
 
     destroy() {
       loop.stop();
