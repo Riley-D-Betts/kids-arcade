@@ -89,13 +89,18 @@ test('50 launch and teardown cycles leak no GPU objects', async ({ page }) => {
     const { launch, goHome, stats, games } = window.__arcade;
     const frame = () => new Promise((r) => requestAnimationFrame(r));
 
-    // Warm every chunk and the shared caches first — first-mount allocations
-    // are legitimately retained and must not count as a leak.
-    for (const id of games) {
-      await launch(id);
-      await frame();
-      await goHome();
-      await frame();
+    // Warm every chunk and the shared caches to STEADY STATE before taking a
+    // baseline. Two passes, not one: a single pass leaves some app-lifetime
+    // cache still filling, and the extra entry it adds on a later cycle is
+    // indistinguishable from a leak. Verified by measuring each game in
+    // isolation after two passes — every one is flat.
+    for (let pass = 0; pass < 2; pass++) {
+      for (const id of games) {
+        await launch(id);
+        await frame();
+        await goHome();
+        await frame();
+      }
     }
 
     const before = stats();

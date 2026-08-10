@@ -177,7 +177,139 @@ export const duck = assemble(({ geo, mat, parts, options }) => {
   return group;
 });
 
-export const ANIMALS = { bunny, duck };
+/** Pointy ears, long tail. */
+export const cat = assemble(({ geo, mat, parts, options }) => {
+  const color = options.color ?? PALETTE.orange;
+  const group = new THREE.Group();
+
+  const body = mat(new THREE.MeshLambertMaterial({ color }));
+  const dark = mat(new THREE.MeshLambertMaterial({ color: PALETTE.ink }));
+  const pinkMat = mat(new THREE.MeshLambertMaterial({ color: PALETTE.pink }));
+
+  const torso = new THREE.Mesh(geo(new THREE.SphereGeometry(0.4, 18, 14)), body);
+  torso.scale.set(1, 0.9, 1.05);
+  torso.position.y = 0.4;
+  torso.castShadow = true;
+  group.add(torso);
+
+  const head = new THREE.Mesh(geo(new THREE.SphereGeometry(0.32, 18, 14)), body);
+  head.position.set(0, 0.92, 0.1);
+  head.castShadow = true;
+  group.add(head);
+  parts.head = head;
+
+  // Triangular ears — the whole silhouette rests on these.
+  const earGeo = geo(new THREE.ConeGeometry(0.14, 0.24, 4));
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(earGeo, body);
+    ear.position.set(side * 0.19, 0.28, -0.02);
+    ear.rotation.z = side * 0.22;
+    ear.rotation.y = Math.PI / 4;
+    head.add(ear);
+  }
+
+  const face = eyes({ radius: 0.08, spacing: 0.125, pupil: 0.042 });
+  face.position.set(0, 0.05, 0.27);
+  head.add(face);
+  parts.eyes = face;
+  for (const g of face.userData.geometries) geo(g);
+  for (const m of face.userData.materials) mat(m);
+
+  const nose = new THREE.Mesh(geo(new THREE.ConeGeometry(0.045, 0.05, 3)), pinkMat);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.set(0, -0.07, 0.31);
+  head.add(nose);
+
+  // A curled-up tail, from a torus arc.
+  const tail = new THREE.Mesh(
+    geo(new THREE.TorusGeometry(0.22, 0.055, 8, 16, Math.PI * 1.3)),
+    body,
+  );
+  tail.position.set(0.3, 0.52, -0.36);
+  tail.rotation.set(0.4, 0.5, 1.1);
+  group.add(tail);
+
+  for (const side of [-1, 1]) {
+    const paw = new THREE.Mesh(geo(new THREE.SphereGeometry(0.09, 10, 8)), body);
+    paw.position.set(side * 0.17, 0.08, 0.24);
+    group.add(paw);
+  }
+
+  const collar = new THREE.Mesh(geo(new THREE.TorusGeometry(0.2, 0.035, 8, 16)), dark);
+  collar.rotation.x = Math.PI / 2.3;
+  collar.position.set(0, 0.68, 0.06);
+  group.add(collar);
+
+  return group;
+});
+
+/** Round ears, heavy build, muzzle. */
+export const bear = assemble(({ geo, mat, parts, options }) => {
+  const color = options.color ?? PALETTE.brown;
+  const group = new THREE.Group();
+
+  const body = mat(new THREE.MeshLambertMaterial({ color }));
+  const muzzleMat = mat(new THREE.MeshLambertMaterial({ color: PALETTE.cream }));
+  const dark = mat(new THREE.MeshLambertMaterial({ color: PALETTE.ink }));
+
+  const torso = new THREE.Mesh(geo(new THREE.SphereGeometry(0.46, 18, 14)), body);
+  torso.scale.set(1, 0.92, 1);
+  torso.position.y = 0.42;
+  torso.castShadow = true;
+  group.add(torso);
+
+  const head = new THREE.Mesh(geo(new THREE.SphereGeometry(0.34, 18, 14)), body);
+  head.position.set(0, 0.98, 0.06);
+  head.castShadow = true;
+  group.add(head);
+  parts.head = head;
+
+  // Small round ears sitting high — the one feature that separates a bear
+  // silhouette from every other round animal.
+  const earGeo = geo(new THREE.SphereGeometry(0.12, 12, 10));
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(earGeo, body);
+    ear.position.set(side * 0.25, 0.26, -0.04);
+    ear.scale.set(1, 1, 0.6);
+    head.add(ear);
+  }
+
+  const muzzle = new THREE.Mesh(geo(new THREE.SphereGeometry(0.16, 14, 12)), muzzleMat);
+  muzzle.scale.set(1.1, 0.8, 0.9);
+  muzzle.position.set(0, -0.08, 0.25);
+  head.add(muzzle);
+
+  const nose = new THREE.Mesh(geo(new THREE.SphereGeometry(0.055, 10, 8)), dark);
+  nose.scale.set(1.3, 0.9, 1);
+  nose.position.set(0, 0.02, 0.15);
+  muzzle.add(nose);
+
+  const face = eyes({ radius: 0.075, spacing: 0.13, pupil: 0.04 });
+  face.position.set(0, 0.09, 0.28);
+  head.add(face);
+  parts.eyes = face;
+  for (const g of face.userData.geometries) geo(g);
+  for (const m of face.userData.materials) mat(m);
+
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(geo(capsule(0.11, 0.16, 10)), body);
+    arm.rotation.z = side * 0.5;
+    arm.position.set(side * 0.42, 0.44, 0.1);
+    group.add(arm);
+
+    const foot = new THREE.Mesh(geo(new THREE.SphereGeometry(0.13, 10, 8)), body);
+    foot.scale.set(1, 0.7, 1.2);
+    foot.position.set(side * 0.2, 0.08, 0.18);
+    group.add(foot);
+  }
+
+  return group;
+});
+
+export const ANIMALS = { bunny, duck, cat, bear };
+
+/** The four species Memory Match pairs from. Order is stable for tests. */
+export const SPECIES = ['bunny', 'duck', 'cat', 'bear'];
 
 /** @param {keyof ANIMALS} name */
 export function makeAnimal(name, options) {

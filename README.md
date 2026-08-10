@@ -24,8 +24,8 @@ web fonts in this repository — only code.
 | 2 | Engine core | done |
 | 3–6 | Input, audio, art kit, shell + difficulty | done |
 | 7 | Balloon Pop + Fireworks | done |
-| 8–9 | The other six games | next |
-| 10 | Polish | |
+| 8–9 | The other six games | done |
+| 10 | Polish and on-device tuning | next |
 
 Full design: `docs/superpowers/specs/2026-08-05-kids-arcade-design.md`.
 

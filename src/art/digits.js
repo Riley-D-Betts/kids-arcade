@@ -145,13 +145,22 @@ function buildDigit(value) {
  * disposes it.
  */
 export function digitGeometry(value) {
-  const key = String(value);
-  if (!cache.has(key)) {
-    const geo = buildDigit(Number(key));
-    geo.userData.shared = true;
-    cache.set(key, geo);
+  // Build ALL ten on first use, not one at a time.
+  //
+  // Lazily caching each digit as it is first shown makes the app-lifetime
+  // geometry count depend on which numbers a game happened to roll, which is
+  // indistinguishable from a leak: the teardown test saw a digit appear for
+  // the first time on cycle 30 and correctly reported growth. Ten small tube
+  // meshes cost almost nothing, and building them together makes the cache
+  // deterministic.
+  if (cache.size === 0) {
+    for (let d = 0; d <= 9; d++) {
+      const geo = buildDigit(d);
+      geo.userData.shared = true;
+      cache.set(String(d), geo);
+    }
   }
-  return cache.get(key);
+  return cache.get(String(value));
 }
 
 /**
