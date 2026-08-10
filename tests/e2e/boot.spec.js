@@ -19,16 +19,23 @@ test.describe('boot', () => {
   test('makes no cross-origin requests', async ({ page }) => {
     // No ads, no analytics, no CDN, no fonts. If this ever fails, something
     // was added that would also break the app on a plane.
-    const foreign = [];
-    page.on('request', (r) => {
-      const url = new URL(r.url());
-      if (url.origin !== 'http://localhost:8080' && url.protocol !== 'data:') {
-        foreign.push(r.url());
-      }
-    });
+    // Collect every request, then filter AFTER navigating.
+    //
+    // Filtering inside the listener does not work: at the moment the first
+    // requests fire, page.url() is still about:blank, so every one of them
+    // looks cross-origin. Comparing against the settled origin also means this
+    // cannot rot when the published port changes.
+    const requested = [];
+    page.on('request', (r) => requested.push(r.url()));
 
     await page.goto('/');
     await page.waitForTimeout(2500);
+
+    const origin = new URL(page.url()).origin;
+    const foreign = requested.filter((u) => {
+      const url = new URL(u);
+      return url.origin !== origin && url.protocol !== 'data:';
+    });
 
     expect(foreign).toEqual([]);
   });

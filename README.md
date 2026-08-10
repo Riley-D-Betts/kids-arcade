@@ -37,7 +37,7 @@ npm run dev            # localhost:5173, plus your LAN IP for the iPad
 npm run test           # vitest
 npm run check          # test + build + verify-dist
 npm run docker:build
-npm run docker:run     # localhost:8080
+npm run docker:run     # localhost:8088
 ```
 
 To reach the dev server from the iPad, allow the port once (elevated, Private
@@ -55,7 +55,7 @@ That means the split is:
 
 - **Game feel, art, touch** → `npm run dev`, on the iPad, over the LAN.
 - **Service worker, offline, install, icons, standalone chrome** →
-  `npm run docker:run` and `http://localhost:8080` (localhost is a secure
+  `npm run docker:run` and `http://localhost:8088` (localhost is a secure
   context, so the worker registers), then the real deployment.
 
 `npm run preview` is **not** a substitute for the Docker run. Vite's preview

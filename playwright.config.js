@@ -23,7 +23,9 @@ export default defineConfig({
   workers: 1,
   reporter: process.env.CI ? 'github' : 'list',
   use: {
-    baseURL: 'http://localhost:8080',
+    // Host-published port. The container itself still listens on 8080 inside;
+    // only the mapping changed, so nothing about the tunnel setup moves.
+    baseURL: 'http://localhost:8088',
     trace: 'retain-on-failure',
   },
   projects: [
