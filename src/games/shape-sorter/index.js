@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { applyStandardRig } from '../../art/lighting.js';
 import { createCamera } from '../../art/camera-rig.js';
+import { buildEnvironment } from '../../art/environment.js';
 import { roundedBox } from '../../art/shapes.js';
 import { knobsFor, buildRound, holeAt, hintStage, HOLE_SCALE, isGuidedLevel } from './logic.js';
 
@@ -39,13 +40,7 @@ export default {
     camera.position.set(0, 7.6, 10.5);
     camera.lookAt(0, 0.4, 0);
 
-    const ground = new THREE.Mesh(
-      ctx.res.geo(new THREE.CircleGeometry(40, 40)),
-      ctx.res.mat(new THREE.MeshLambertMaterial({ color: ctx.palette.grass })),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    ctx.world.add(ground);
+    const _env = buildEnvironment(ctx, 'playroom');
 
     let knobs = knobsFor(ctx.diff.level);
     let round = null;

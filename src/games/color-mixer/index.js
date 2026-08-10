@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { applyStandardRig } from '../../art/lighting.js';
 import { createCamera } from '../../art/camera-rig.js';
+import { buildEnvironment } from '../../art/environment.js';
 import { roundedBox, eyes, dome } from '../../art/shapes.js';
 import {
   knobsFor,
@@ -41,13 +42,7 @@ export default {
     camera.position.set(0, 6.8, 12.4);
     camera.lookAt(0, 1.1, 0.6);
 
-    const ground = new THREE.Mesh(
-      ctx.res.geo(new THREE.CircleGeometry(40, 40)),
-      ctx.res.mat(new THREE.MeshLambertMaterial({ color: ctx.palette.grass })),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    ctx.world.add(ground);
+    const _env = buildEnvironment(ctx, 'playroom');
 
     let knobs = knobsFor(ctx.diff.level);
     let mix = START_MIX;

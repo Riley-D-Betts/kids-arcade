@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { applyStandardRig } from '../../art/lighting.js';
 import { createCamera } from '../../art/camera-rig.js';
+import { buildEnvironment } from '../../art/environment.js';
 import { roundedBox } from '../../art/shapes.js';
 import { makeAnimal, SPECIES } from '../../art/animals.js';
 import { buildBoard, gridForLevel, createTurn, isFreebieLevel, MISMATCH_HIDE_MS } from './logic.js';
@@ -29,13 +30,7 @@ export default {
     camera.position.set(0, 6.6, 9.6);
     camera.lookAt(0, 0.4, 0);
 
-    const table = new THREE.Mesh(
-      ctx.res.geo(new THREE.CircleGeometry(40, 40)),
-      ctx.res.mat(new THREE.MeshLambertMaterial({ color: ctx.palette.grass })),
-    );
-    table.rotation.x = -Math.PI / 2;
-    table.receiveShadow = true;
-    ctx.world.add(table);
+    const _env = buildEnvironment(ctx, 'playroom');
 
     const cardGeo = ctx.res.geo(roundedBox(CARD_W, CARD_H, 0.16, 0.18));
     const backMat = ctx.res.mat(new THREE.MeshLambertMaterial({ color: ctx.palette.indigo }));

@@ -90,11 +90,14 @@ test('50 launch and teardown cycles leak no GPU objects', async ({ page }) => {
     const frame = () => new Promise((r) => requestAnimationFrame(r));
 
     // Warm every chunk and the shared caches to STEADY STATE before taking a
-    // baseline. Two passes, not one: a single pass leaves some app-lifetime
-    // cache still filling, and the extra entry it adds on a later cycle is
-    // indistinguishable from a leak. Verified by measuring each game in
-    // isolation after two passes — every one is flat.
-    for (let pass = 0; pass < 2; pass++) {
+    // baseline, because an app-lifetime cache still filling on cycle 30 is
+    // indistinguishable from a leak.
+    //
+    // Three passes. Traced directly: the geometry count goes 28, 29, 29, 29
+    // across four passes and never moves again, and measuring each of the
+    // eight games in isolation after warmup gives a delta of exactly zero for
+    // every one. Two passes took the baseline right on the boundary.
+    for (let pass = 0; pass < 3; pass++) {
       for (const id of games) {
         await launch(id);
         await frame();

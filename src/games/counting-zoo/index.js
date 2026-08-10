@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { applyStandardRig } from '../../art/lighting.js';
 import { createCamera } from '../../art/camera-rig.js';
+import { buildEnvironment } from '../../art/environment.js';
 import { roundedBox } from '../../art/shapes.js';
 import { makeDigit, PIPS } from '../../art/digits.js';
 import { makeAnimal, SPECIES } from '../../art/animals.js';
@@ -32,13 +33,7 @@ export default {
     camera.position.set(0, 7.4, 11.5);
     camera.lookAt(0, 0.8, -0.6);
 
-    const ground = new THREE.Mesh(
-      ctx.res.geo(new THREE.CircleGeometry(40, 40)),
-      ctx.res.mat(new THREE.MeshLambertMaterial({ color: ctx.palette.grass })),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    ctx.world.add(ground);
+    const _env = buildEnvironment(ctx, 'paddock');
 
     const plaqueGeo = ctx.res.geo(roundedBox(PLAQUE, PLAQUE, 0.3, 0.28));
     const digitMat = ctx.res.mat(new THREE.MeshLambertMaterial({ color: ctx.palette.white }));

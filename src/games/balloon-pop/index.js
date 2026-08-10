@@ -17,6 +17,8 @@ import * as THREE from 'three';
 import { applyStandardRig } from '../../art/lighting.js';
 import { createCamera } from '../../art/camera-rig.js';
 import { teardrop } from '../../art/shapes.js';
+import { buildEnvironment } from '../../art/environment.js';
+import { pop as juicePop, celebrate, missPuff } from '../../engine/juice.js';
 import { knobsFor, createSpawner, createLadder, createPopLimiter } from './logic.js';
 
 export const MARKER = 'game-chunk-balloon-pop';
@@ -40,9 +42,14 @@ function makeBalloon(ctx, color, radius, sharedGeo) {
   group.add(knot);
 
   // A flat highlight sells the latex. Unlit, so it stays bright at any angle.
-  const shine = new THREE.Mesh(sharedGeo.shine, ctx.shared.flatMaterial({ color: 0xffffff, transparent: true, opacity: 0.42 }));
-  shine.position.set(-radius * 0.32, radius * 0.42, radius * 0.62);
-  shine.scale.setScalar(radius);
+  // Tucked well inside the silhouette. At 0.62 of the radius the highlight
+  // pokes out past the balloon's edge and reads as a white blob stuck to it.
+  const shine = new THREE.Mesh(
+    sharedGeo.shine,
+    ctx.shared.flatMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }),
+  );
+  shine.position.set(-radius * 0.3, radius * 0.44, radius * 0.86);
+  shine.scale.setScalar(radius * 0.78);
   group.add(shine);
 
   group.userData.radius = radius;
@@ -63,21 +70,12 @@ export default {
     applyStandardRig(ctx.scene, ctx.quality, ctx.res, { fill: 0.34 });
     const camera = createCamera('sky', ctx.layout);
 
-    // --- sky -------------------------------------------------------------
-    const sky = new THREE.Mesh(
-      ctx.res.geo(new THREE.PlaneGeometry(120, 80)),
-      ctx.res.mat(new THREE.MeshBasicMaterial({ color: ctx.palette.sky })),
-    );
-    sky.position.set(0, 8, -22);
-    ctx.world.add(sky);
+    // --- environment ------------------------------------------------------
+    buildEnvironment(ctx, 'meadow', { groundRadius: 90, vignette: false });
 
-    // Drifting cloud clusters — three overlapping domes each, so they read as
-    // soft rather than as spheres.
+    // Cloud clusters, layered at two depths so the sky has parallax rather
+    // than being a single flat band of shapes.
     const cloudGeo = ctx.res.geo(new THREE.SphereGeometry(1, ctx.quality.seg(14), ctx.quality.seg(10)));
-    // Emissive, not plain white. A pure-white Lambert lit at the ~0.6
-    // irradiance this camera angle receives resolves to mid-grey, so the
-    // clouds read as storm clouds in a bright blue sky. Lifting the floor lets
-    // the lit side clip to white, which is exactly what a cartoon cloud wants.
     const cloudMat = ctx.res.mat(
       new THREE.MeshLambertMaterial({
         color: 0xffffff,
@@ -87,7 +85,8 @@ export default {
     );
     const clouds = [];
     if (ctx.quality.decor) {
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 7; i++) {
+        const far = i % 2 === 1;
         const cloud = new THREE.Group();
         for (let j = 0; j < 3; j++) {
           const puff = new THREE.Mesh(cloudGeo, cloudMat);
@@ -95,8 +94,9 @@ export default {
           puff.scale.set(ctx.rng.range(1.3, 2.1), ctx.rng.range(0.85, 1.15), 1);
           cloud.add(puff);
         }
-        cloud.position.set(ctx.rng.range(-18, 18), ctx.rng.range(4, 16), -14);
-        cloud.userData.drift = ctx.rng.range(0.18, 0.42) * (ctx.rng.chance(0.5) ? 1 : -1);
+        cloud.position.set(ctx.rng.range(-26, 26), ctx.rng.range(11, 22), far ? -34 : -20);
+        cloud.scale.setScalar(far ? 1.15 : 0.75);
+        cloud.userData.drift = ctx.rng.range(0.18, 0.42) * (far ? 0.5 : 1) * (ctx.rng.chance(0.5) ? 1 : -1);
         ctx.world.add(cloud);
         clouds.push(cloud);
       }
@@ -171,22 +171,12 @@ export default {
       ctx.audio.play('pop');
       ctx.audio.play('chime', { step });
 
-      ctx.particles.burst({
-        position: b.position.clone(),
-        count: 24,
-        color: [b.userData.color, ctx.palette.white, ctx.palette.yellow],
-        speed: 4.5,
-        size: 0.19,
-        life: 0.85,
-      });
-      ctx.particles.sparks({
-        position: b.position.clone(),
-        count: 14,
-        color: [ctx.palette.white, b.userData.color],
-        speed: 5,
-        size: 0.11,
-        life: 0.5,
-        gravity: 0.3,
+      // Three layers: chunky latex scraps, a bright flash, and a slow ring
+      // that hangs in the air after the fast layers are gone.
+      celebrate(ctx, b.position.clone(), {
+        colors: [b.userData.color, ctx.palette.white, ctx.palette.yellow],
+        scale: 0.85,
+        shake: 0.22,
       });
 
       // Every other balloon flinches away from the pop. Cheap, and it makes
@@ -198,9 +188,11 @@ export default {
         away.multiplyScalar(0.35 / d);
         other.userData.nudgeX = (other.userData.nudgeX ?? 0) + away.x;
         other.userData.nudgeY = (other.userData.nudgeY ?? 0) + away.y;
+        // A wobble as well as a shove: the shove alone reads as sliding, the
+        // squash reads as being blown by the pop.
+        other.userData.wobble = Math.min(1, (other.userData.wobble ?? 0) + 0.7 / d);
       }
 
-      ctx.cam.shake(0.22, 120, performance.now());
       removeBalloon(b);
 
       ctx.diff.success();
@@ -215,15 +207,7 @@ export default {
       const point = ctx.picking.planeZ(x, y, dist);
       if (!point) return;
       ctx.audio.play('poof');
-      ctx.particles.sparks({
-        position: point,
-        count: 8,
-        color: ctx.palette.white,
-        speed: 2.2,
-        size: 0.08,
-        life: 0.4,
-        gravity: 0,
-      });
+      missPuff(ctx, point);
     }
 
     function tryPop(e) {
@@ -278,8 +262,15 @@ export default {
             b.userData.nudgeX;
           b.position.y += b.userData.nudgeY * dt;
 
-          // A slow bob and tilt, so a balloon never looks like it is on rails.
+          // A slow tilt, so a balloon never looks like it is on rails, plus a
+          // faint breathing squash so it reads as inflated rather than solid.
           b.rotation.z = Math.sin(t * 0.9 + b.userData.swayPhase) * 0.09;
+          const wob = b.userData.wobble ?? 0;
+          if (wob > 0) b.userData.wobble = Math.max(0, wob - dt * 2.2);
+          const breathe = Math.sin(t * 1.7 + b.userData.swayPhase) * 0.018;
+          const shove = wob > 0 ? Math.sin(t * 26) * 0.13 * wob : 0;
+          const sq = breathe + shove;
+          b.scale.set(1 / Math.sqrt(1 - sq), 1 - sq, 1 / Math.sqrt(1 - sq));
 
           if (b.position.y > view.maxY + b.userData.radius * 2.2) {
             // Escaped. This is a happy ending, not a failure — no struggle is

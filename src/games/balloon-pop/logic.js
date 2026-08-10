@@ -15,7 +15,7 @@ export const KNOBS = {
   forgivenessPx: [90, 74, 58, 44, 32],
   maxConcurrent: [2, 3, 4, 5, 7],
   riseSpeed: [0.25, 0.4, 0.55, 0.72, 0.9],
-  radius: [1.1, 0.98, 0.86, 0.73, 0.6],
+  radius: [1.75, 1.5, 1.28, 1.06, 0.85],
   sway: [0, 0.15, 0.3, 0.45, 0.6],
   spawnIntervalMs: [2400, 2000, 1600, 1150, 700],
 };
