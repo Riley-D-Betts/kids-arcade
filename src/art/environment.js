@@ -123,6 +123,18 @@ export const PRESETS = {
     mat: { color: 0xd9b781, rim: 0xb08f5e, radius: 12, z: -0.5 },
   },
 
+  /** Fish Catch. Seen through the glass: deep water, a sandy floor. */
+  tank: {
+    sky: [
+      [0, '#0f6f9e'],
+      [0.45, '#2ea8d8'],
+      [1, '#6fd0ec'],
+    ],
+    ground: 0xe0c48f,
+    hills: [0x2f8fb8, 0x2478a0],
+    horizonY: -6.4,
+  },
+
   /** Silly Drive. Late afternoon, warm and open. */
   countryside: {
     sky: [

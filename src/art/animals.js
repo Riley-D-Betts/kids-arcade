@@ -306,10 +306,121 @@ export const bear = assemble(({ geo, mat, parts, options }) => {
   return group;
 });
 
-export const ANIMALS = { bunny, duck, cat, bear };
+
+/** Round, snout, curly tail. */
+export const pig = assemble(({ geo, mat, parts, options }) => {
+  const color = options.color ?? PALETTE.pink;
+  const group = new THREE.Group();
+  const body = mat(new THREE.MeshLambertMaterial({ color }));
+  const dark = mat(new THREE.MeshLambertMaterial({ color: 0xd94f86 }));
+
+  const torso = new THREE.Mesh(geo(new THREE.SphereGeometry(0.44, 18, 14)), body);
+  torso.scale.set(1.1, 0.88, 1);
+  torso.position.y = 0.42;
+  torso.castShadow = true;
+  group.add(torso);
+
+  const head = new THREE.Mesh(geo(new THREE.SphereGeometry(0.3, 18, 14)), body);
+  head.position.set(0, 0.88, 0.18);
+  head.castShadow = true;
+  group.add(head);
+  parts.head = head;
+
+  // The snout is the whole silhouette. Without it this is just a round animal.
+  const snout = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.13, 0.15, 0.16, 12)), dark);
+  snout.rotation.x = Math.PI / 2;
+  snout.position.set(0, -0.05, 0.29);
+  head.add(snout);
+
+  const earGeo = geo(new THREE.ConeGeometry(0.1, 0.16, 3));
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(earGeo, body);
+    ear.position.set(side * 0.19, 0.24, 0.02);
+    ear.rotation.set(0.5, 0, side * 0.3);
+    head.add(ear);
+  }
+
+  const face = eyes({ radius: 0.07, spacing: 0.13, pupil: 0.038 });
+  face.position.set(0, 0.09, 0.25);
+  head.add(face);
+  parts.eyes = face;
+  for (const g of face.userData.geometries) geo(g);
+  for (const m of face.userData.materials) mat(m);
+
+  const tail = new THREE.Mesh(geo(new THREE.TorusGeometry(0.1, 0.035, 6, 12, Math.PI * 1.6)), body);
+  tail.position.set(0, 0.52, -0.5);
+  tail.rotation.set(0, Math.PI / 2, 0.5);
+  group.add(tail);
+
+  for (const side of [-1, 1]) {
+    for (const front of [0.22, -0.18]) {
+      const leg = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.09, 0.09, 0.22, 8)), body);
+      leg.position.set(side * 0.22, 0.11, front);
+      group.add(leg);
+    }
+  }
+  return group;
+});
+
+/** Fluffy, dark face, stubby legs. */
+export const sheep = assemble(({ geo, mat, parts, options }) => {
+  const color = options.color ?? PALETTE.cream;
+  const group = new THREE.Group();
+  const wool = mat(new THREE.MeshLambertMaterial({ color }));
+  const dark = mat(new THREE.MeshLambertMaterial({ color: 0x4a4a55 }));
+
+  // The fleece is a cluster of lumps, not one sphere — that is what reads as
+  // wool at this size.
+  const lumpGeo = geo(new THREE.SphereGeometry(0.26, 12, 10));
+  const torso = new THREE.Group();
+  torso.position.y = 0.5;
+  for (const [lx, ly, lz] of [
+    [0, 0, 0], [0.3, 0.06, 0], [-0.3, 0.06, 0],
+    [0, 0.05, 0.28], [0, 0.05, -0.28], [0, 0.26, 0],
+  ]) {
+    const lump = new THREE.Mesh(lumpGeo, wool);
+    lump.position.set(lx, ly, lz);
+    lump.castShadow = true;
+    torso.add(lump);
+  }
+  group.add(torso);
+
+  const head = new THREE.Mesh(geo(new THREE.SphereGeometry(0.22, 16, 12)), dark);
+  head.scale.set(1, 1.15, 1.1);
+  head.position.set(0, 0.82, 0.42);
+  head.castShadow = true;
+  group.add(head);
+  parts.head = head;
+
+  const earGeo = geo(new THREE.SphereGeometry(0.09, 10, 8));
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(earGeo, dark);
+    ear.scale.set(1.5, 0.5, 0.7);
+    ear.position.set(side * 0.24, 0.06, -0.02);
+    head.add(ear);
+  }
+
+  const face = eyes({ radius: 0.065, spacing: 0.11, pupil: 0.035 });
+  face.position.set(0, 0.04, 0.19);
+  head.add(face);
+  parts.eyes = face;
+  for (const g of face.userData.geometries) geo(g);
+  for (const m of face.userData.materials) mat(m);
+
+  for (const side of [-1, 1]) {
+    for (const front of [0.2, -0.2]) {
+      const leg = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.06, 0.06, 0.3, 8)), dark);
+      leg.position.set(side * 0.2, 0.15, front);
+      group.add(leg);
+    }
+  }
+  return group;
+});
+
+export const ANIMALS = { bunny, duck, cat, bear, pig, sheep };
 
 /** The four species Memory Match pairs from. Order is stable for tests. */
-export const SPECIES = ['bunny', 'duck', 'cat', 'bear'];
+export const SPECIES = ['bunny', 'duck', 'cat', 'bear', 'pig', 'sheep'];
 
 /** @param {keyof ANIMALS} name */
 export function makeAnimal(name, options) {
