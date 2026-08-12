@@ -11,6 +11,8 @@ import { roundedBox } from '../art/shapes.js';
 import { applyStandardRig } from '../art/lighting.js';
 import { createCamera } from '../art/camera-rig.js';
 import { GAMES } from '../games/registry.js';
+import { celebrate } from '../engine/juice.js';
+import { gradientTexture } from '../art/environment.js';
 
 const COLS = 4;
 const ROWS = 2;
@@ -37,6 +39,26 @@ export const home = {
     fill.position.set(0.6, 1.4, 6);
     ctx.scene.add(fill);
     ctx.scene.add(fill.target);
+
+    // A soft vertical gradient behind the grid. A flat clear colour is the one
+    // thing that made this read as a debug screen rather than a shelf of toys,
+    // and it costs a single unlit plane.
+    const backdrop = new THREE.Mesh(
+      ctx.res.geo(new THREE.PlaneGeometry(140, 90)),
+      ctx.res.mat(
+        new THREE.MeshBasicMaterial({
+          map: gradientTexture('home', [
+            [0, '#7cc9ef'],
+            [0.55, '#a8e0fb'],
+            [1, '#e8f7ff'],
+          ]),
+          depthWrite: false,
+        }),
+      ),
+    );
+    backdrop.position.z = -20;
+    backdrop.renderOrder = -100;
+    ctx.world.add(backdrop);
 
     const camera = createCamera('ortho', ctx.layout);
     // Fit the grid with margin, so a tile is never under the home button or
@@ -92,6 +114,10 @@ export const home = {
       tile.userData.icon = icon;
       tile.userData.baseY = tile.position.y;
       tile.userData.phase = i * 0.7;
+      // Negative, so each tile waits its turn. The grid assembles itself in
+      // front of the child rather than simply being there when they look.
+      tile.userData.intro = -i * 0.05;
+      tile.scale.setScalar(0.001);
       ctx.world.add(tile);
       tiles.push(tile);
     });
@@ -106,7 +132,9 @@ export const home = {
       const hit = ctx.picking.pick(e.x, e.y, tiles, 70);
       if (!hit) return;
       pressed = hit;
-      hit.scale.setScalar(0.93);
+      // Applied immediately rather than waiting for the next frame's ease. The
+      // tile must move under the finger on contact, not 16ms later.
+      hit.scale.setScalar(0.9);
       ctx.audio.play('poof');
     });
 
@@ -125,7 +153,11 @@ export const home = {
 
       launching = hit;
       ctx.audio.play('chime', { step: 3 });
-      ctx.particles.burst?.({ position: hit.position.clone(), count: 18, color: ctx.toy, speed: 4 });
+      celebrate(ctx, hit.position.clone(), {
+        colors: [hit.userData.game.accent, ctx.palette.white, ctx.palette.yellow],
+        scale: 0.6,
+        shake: 0.12,
+      });
       ctx.onLaunch?.(hit.userData.game.id);
     });
 
@@ -148,13 +180,25 @@ export const home = {
       },
       update(dt, t) {
         for (const tile of tiles) {
+          const d = tile.userData;
+
+          // Staggered arrival with an overshoot. Runs once, then never again.
+          if (d.intro < 1) {
+            d.intro = Math.min(1, d.intro + dt * 2.6);
+            const k = Math.max(0, d.intro);
+            const overshoot = 1 + 0.55 * (1 - k) * Math.sin(k * Math.PI * 1.5);
+            tile.scale.setScalar(Math.max(0.001, k * overshoot));
+            tile.position.y = d.baseY;
+            continue;
+          }
+
           // A gentle idle bob, offset per tile. Enough to say "this is alive
           // and you can touch it" without being a distraction.
-          tile.position.y = tile.userData.baseY + Math.sin(t * 1.4 + tile.userData.phase) * 0.055;
-          tile.userData.icon.rotation.y = Math.sin(t * 0.8 + tile.userData.phase) * 0.28;
-          const target = tile === launching ? 1.14 : tile === pressed ? 0.93 : 1;
-          const s = tile.scale.x;
-          tile.scale.setScalar(s + (target - s) * Math.min(1, dt * 14));
+          tile.position.y = d.baseY + Math.sin(t * 1.4 + d.phase) * 0.055;
+          d.icon.rotation.y = Math.sin(t * 0.8 + d.phase) * 0.28;
+          const target = tile === launching ? 1.14 : tile === pressed ? 0.9 : 1;
+          const cur = tile.scale.x;
+          tile.scale.setScalar(cur + (target - cur) * Math.min(1, dt * 14));
         }
       },
     };

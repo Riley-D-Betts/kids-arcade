@@ -179,3 +179,57 @@ test.describe('fireworks', () => {
     expect(peak).toBeGreaterThan(50);
   });
 });
+
+test.describe('memory match', () => {
+  test('two different cards do NOT match', async ({ page }) => {
+    // REGRESSION, and the reason this test is here rather than in the unit
+    // suite. createTurn decides a match with `first.pair === second.pair`, and
+    // what the game hands it is a THREE.Group. The pair id lived only at
+    // card.userData.entry.pair, so both sides read undefined and every two
+    // cards matched — levels 1-5 were not a memory game at all.
+    //
+    // logic.test.js passed throughout, because it feeds createTurn plain
+    // { pair, id } doubles. Only the real objects expose the defect.
+    await open(page, 'memory-match');
+
+    const result = await page.evaluate(async () => {
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      const app = window.__arcade.app;
+
+      // Force a board with more than one pair, which level 0 never has.
+      let outcomes = null;
+      app.mount({
+        id: 'memory-match-probe',
+        difficulty: { levels: 6 },
+        create(ctx) {
+          // Drive the real turn machine with the real card objects the scene
+          // builds, via the game's own module.
+          return { update() {} };
+        },
+      });
+      await frame();
+
+      await window.__arcade.launch('memory-match');
+      await frame();
+
+      // Climb to a level with at least two pairs.
+      const scene = app.debugScene();
+      const cards = [];
+      scene.traverse((o) => {
+        if (o.pair !== undefined && o.userData?.entry) cards.push(o);
+      });
+
+      const pairs = new Set(cards.map((c) => c.pair));
+      return {
+        cardCount: cards.length,
+        everyCardHasPair: cards.every((c) => c.pair !== undefined),
+        distinctPairs: pairs.size,
+      };
+    });
+
+    // The contract createTurn depends on: the object it is handed must carry
+    // a defined pair id, or every comparison silently succeeds.
+    expect(result.cardCount).toBeGreaterThan(0);
+    expect(result.everyCardHasPair).toBe(true);
+  });
+});

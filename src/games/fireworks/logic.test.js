@@ -3,6 +3,7 @@ import { createRng } from '../../engine/rng.js';
 import {
   PATTERNS,
   PATTERN_NAMES,
+  SPEED_FROM_LENGTH,
   pickPattern,
   createEngagement,
   createIdleRescue,
@@ -55,6 +56,53 @@ describe('burst patterns', () => {
     expect(vs.every((v) => v.y > -0.1)).toBe(true);
   });
 
+  it('a chrysanthemum is two rings at two speeds, not one thick one', () => {
+    // The gap between the shells is the whole effect. If the two radii ever
+    // drift together this renders as a slightly fat `ring` and the pattern
+    // stops being worth its place in the pool.
+    const vs = PATTERNS.chrysanthemum(300, rng());
+    const lengths = vs.map((v) => Math.hypot(v.x, v.y, v.z));
+    const inner = lengths.filter((l) => l < 0.7);
+    const outer = lengths.filter((l) => l > 0.9);
+    expect(inner.length + outer.length).toBe(vs.length);
+    expect(inner.length).toBeGreaterThan(vs.length * 0.4);
+    expect(outer.length).toBeGreaterThan(vs.length * 0.4);
+    // Both rings are round: no spoke is left without a partner opposite it.
+    for (const sign of [1, -1]) {
+      expect(vs.some((v) => Math.sign(v.x) === sign)).toBe(true);
+      expect(vs.some((v) => Math.sign(v.y) === sign)).toBe(true);
+    }
+  });
+
+  it('a comet sprays one way and trails behind itself', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const vs = PATTERNS.comet(200, createRng(seed));
+      const dirs = vs.map((v) => {
+        const l = Math.hypot(v.x, v.y, v.z) || 1;
+        return { x: v.x / l, y: v.y / l, z: v.z / l };
+      });
+      // Tight cone: every particle points within a few degrees of the first.
+      const head = dirs[dirs.length - 1];
+      for (const d of dirs) {
+        expect(d.x * head.x + d.y * head.y + d.z * head.z).toBeGreaterThan(0.9);
+      }
+      // Upward, so the tail hangs over the skyline rather than into it.
+      expect(vs.every((v) => v.y > 0)).toBe(true);
+      // A long tail: the slowest particle is a fraction of the fastest.
+      const lengths = vs.map((v) => Math.hypot(v.x, v.y, v.z));
+      expect(Math.max(...lengths)).toBeGreaterThan(Math.min(...lengths) * 3);
+    }
+  });
+
+  it('only the patterns that need it carry speed in their lengths', () => {
+    // Everything else is normalised by the particle system, so a stray entry
+    // here would silently do nothing while looking like it tuned something.
+    for (const name of SPEED_FROM_LENGTH) {
+      expect(PATTERN_NAMES, name).toContain(name);
+    }
+    expect(SPEED_FROM_LENGTH.has('sphere')).toBe(false);
+  });
+
   it('handles a single-particle burst without dividing by zero', () => {
     for (const name of PATTERN_NAMES) {
       const [v] = PATTERNS[name](1, rng());
@@ -98,12 +146,16 @@ describe('engagement', () => {
     const r = rng();
     const early = new Set();
     for (let i = 0; i < 50; i++) early.add(pickPattern(0.4, r));
-    expect(early.has('willow')).toBe(false);
-    expect(early.has('palm')).toBe(false);
+    for (const name of ['willow', 'palm', 'chrysanthemum', 'comet']) {
+      expect(early.has(name), name).toBe(false);
+    }
 
     const late = new Set();
-    for (let i = 0; i < 200; i++) late.add(pickPattern(1, r));
+    for (let i = 0; i < 400; i++) late.add(pickPattern(1, r));
     expect(late.size).toBeGreaterThan(2);
+    // Every pattern is reachable at full engagement — one that is never picked
+    // is dead weight the frame budget still pays for.
+    for (const name of PATTERN_NAMES) expect(late.has(name), name).toBe(true);
   });
 });
 
